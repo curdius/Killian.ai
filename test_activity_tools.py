@@ -1,0 +1,203 @@
+"""Offline regression tests: shared grid cache and bounded agent activity search."""
+import ast
+import json
+import math
+import sys
+import types
+import unittest
+from collections import OrderedDict
+from contextlib import nullcontext
+from datetime import date
+from hashlib import sha256
+from pathlib import Path
+from threading import RLock
+from unittest.mock import patch
+from activity_tools import ActivityTools
+from killian_coach import KillianCoach
+from activity_vo2max import effective_vo2max
+
+# Use the actual grid functions without starting Flask or authenticating.
+TREE=ast.parse(Path(__file__).with_name('app.py').read_text())
+NAMES={'_number','_in_range','_type_name','_activity_sort_value','_sort_activities','_cached_activity_summaries'}
+
+def grid_namespace():
+    nodes=[n for n in TREE.body if isinstance(n,ast.FunctionDef) and n.name in NAMES]
+    ns={'Any':object,'math':math,'sha256':sha256,'NUMERIC_SORT_FIELDS':{'distance':'distance','elevation':'elevationGain'},'API_SORT_FIELDS':{'date':'startLocal','name':'name'},'SEARCH_CACHE_SIZE':3,'SEARCH_CACHE_TTL':900,'_search_lock':RLock(),'_search_cache':OrderedDict()}
+    exec(compile(ast.Module(body=nodes,type_ignores=[]),'<grid-helpers>','exec'),ns)
+    return ns
+
+DAY=date(2025,12,14)
+ARGS={'start_date':'2025-12-01','end_date':'2025-12-14'}
+
+def row(i, **kw):
+    return {'activityId':i,'startTimeLocal':f'2025-12-{i:02d} 10:00:00','activityType':'running','activityName':'Easy run','distance':i*1000,'duration':3600,'averageHR':130,'elevationGain':20,'elevationLoss':20,**kw}
+
+class ActivityTests(unittest.TestCase):
+    def setUp(self):
+        self.ns=grid_namespace(); self.calls=[]
+        self.rows=[row(i) for i in range(1,12)]+[row(12,activityType='trail_running',workoutName='Uphill threshold')]
+        def read(*args): self.calls.append(args); return self.rows
+        self.tool=ActivityTools(read,self.ns['_in_range'],self.ns['_sort_activities'],as_of=DAY,max_hr=175,correction_factor=1.12)
+
+    def test_global_sort_and_totals_before_limit(self):
+        result=self.tool.execute('search_activities',ARGS|{'sort_by':'distance','limit':2})
+        self.assertEqual(result['status'],'ok'); self.assertEqual(result['matching_count'],12)
+        self.assertEqual(result['returned_count'],2); self.assertTrue(result['truncated'])
+        self.assertEqual([a['activity_id'] for a in result['activities']],['12','11'])
+        self.assertEqual(result['total']['distance_km'],78)
+        self.assertEqual(result['by_sport']['trail_running']['sessions'],1)
+        self.assertNotIn('_effective_vo2max', self.rows[0])
+
+    def test_filters_and_vo2(self):
+        result=self.tool.execute('search_activities',ARGS|{'min_distance_km':8,'max_distance_km':11,'sort_by':'effective_vo2max','sort_direction':'asc'})
+        self.assertEqual(result['matching_count'],4)
+        vals=[a['effective_vo2max'] for a in result['activities']]
+        self.assertEqual(vals,sorted(vals))
+        self.assertAlmostEqual(vals[0],effective_vo2max(self.rows[7],175,1.12)['value'],places=2)
+        result=self.tool.execute('search_activities',ARGS|{'workout':'threshold'})
+        self.assertEqual(result['matching_count'],1)
+        self.assertEqual(result['unknown_workout_names_before_workout_filter'],11)
+
+    def test_validation_and_errors(self):
+        for invalid in ({'end_date':'2025-12-15'},{'start_date':'2020-01-01'},{'limit':0},{'sort_by':'invalid'},{'min_distance_km':True},{'url':'secret'},{'min_distance_km':5,'max_distance_km':2}):
+            self.assertEqual(self.tool.execute('search_activities',ARGS|invalid)['status'],'invalid_arguments')
+        self.assertEqual(self.calls,[])
+        def fail(*_): raise RuntimeError('private credential')
+        self.tool.read=fail
+        result=self.tool.execute('search_activities',ARGS)
+        self.assertEqual(result['status'],'unavailable'); self.assertNotIn('private credential',str(result))
+
+    def test_large_limits_normalization_and_feedback_budget(self):
+        from datetime import timedelta
+        self.rows = [row(1) | {'activityId':i+1, 'startTimeLocal': (DAY-timedelta(days=i//3)).isoformat()+' 10:00:00'} for i in range(540)]
+        self.tool.read=lambda *_:self.rows
+        feedback_calls=[]
+        self.tool.enrich_feedback=lambda rows: feedback_calls.append(len(rows)) or rows
+        args={'start_date':'2025-01-01','end_date':'2025-12-14'}
+        result=self.tool.execute('search_activities',args|{'limit':50,'sport':None})
+        self.assertEqual(result['status'],'ok'); self.assertEqual(result['returned_count'],50)
+        self.assertEqual(result['matching_count'],540)
+        result=self.tool.execute('search_activities',args|{'limit':999})
+        self.assertEqual(result['requested_limit'],999); self.assertEqual(result['applied_limit'],500)
+        self.assertEqual(result['returned_count'],500); self.assertTrue(result['truncated'])
+        self.assertEqual(feedback_calls,[20,20])
+        self.assertIn('limit',self.tool.execute('search_activities',args|{'limit':-1})['reason'])
+
+    def test_two_month_history(self):
+        self.rows=[row(1, startTimeLocal='2025-10-20 10:00:00', directWorkoutRpe=30, directWorkoutFeel=75),
+                   row(2, startTimeLocal='2025-11-20 10:00:00', directWorkoutRpe=20, directWorkoutFeel=0),
+                   row(3, activityType='trail_running'),row(4,activityType='strength_training',distance=None)]
+        self.tool.enrich_feedback=lambda _:self.fail('History should not retrieve details')
+        args={'start_date':'2025-10-14','end_date':'2025-12-14'}
+        result=self.tool.execute('summarize_activity_history',args)
+        self.assertEqual(result['status'],'ok'); self.assertEqual(result['matching_count'],4)
+        a,b=result['periods']; self.assertEqual(a['end_date'],'2025-11-13'); self.assertEqual(b['start_date'],'2025-11-14')
+        self.assertEqual([a['calendar_days'],b['calendar_days']],[31,31])
+        self.assertEqual([a['total']['sessions'],b['total']['sessions']],[1,3])
+        self.assertEqual(b['by_sport']['running']['mean_rpe'],2)
+        self.assertEqual(b['by_sport']['running']['feel_counts'],{'Very weak':1})
+        self.assertEqual(b['by_sport']['trail_running']['unflagged_effective_vo2max_n'],0)
+        self.assertIsNone(b['by_sport']['strength_training']['mean_rpe'])
+        self.assertNotIn('activities',result)
+        monthly=self.tool.execute('summarize_activity_history',args|{'group_by':'month'})
+        self.assertEqual([p['calendar_days'] for p in monthly['periods']],[18,30,14])
+        self.assertEqual(sum(p['total']['sessions'] for p in monthly['periods']),4)
+        weekly=self.tool.execute('summarize_activity_history',args|{'group_by':'week'})
+        self.assertEqual(len(weekly['periods']),9); self.assertTrue(any(p['total']['sessions']==0 for p in weekly['periods']))
+        self.assertEqual(sum(p['calendar_days'] for p in weekly['periods']),62)
+
+    def test_trail_vo2_excluded_in_detail_sort_and_history(self):
+        road = row(1, distance=10000, duration=3600)
+        trail = row(2, activityType={'typeKey':'trail_running'}, distance=20000,
+                    duration=3600, directWorkoutRpe=60, directWorkoutFeel=75)
+        self.tool.read = lambda *_: [trail, road]
+        for direction in ('asc','desc'):
+            result = self.tool.execute('search_activities', ARGS | {
+                'sort_by':'effective_vo2max', 'sort_direction':direction})
+            self.assertEqual(result['status'],'ok')
+            self.assertEqual([r['activity_id'] for r in result['activities']], ['1','2'])
+            trail_detail = result['activities'][1]
+            self.assertNotIn('effective_vo2max', trail_detail)
+            self.assertIn('excluded', trail_detail['effective_vo2max_excluded_reason'])
+            self.assertEqual(trail_detail['rpe'],6)
+        result = self.tool.execute('summarize_activity_history', ARGS)
+        for summary in (result, result['periods'][0]):
+            trail_stats = summary['by_sport']['trail_running']
+            self.assertEqual(trail_stats['effective_vo2max_n'],0)
+            self.assertEqual(trail_stats['unflagged_effective_vo2max_n'],0)
+            self.assertEqual(trail_stats['effective_vo2max_trail_excluded_n'],1)
+            self.assertIsNone(trail_stats['effective_vo2max_median'])
+            self.assertIsNone(trail_stats['unflagged_effective_vo2max_median'])
+            self.assertEqual(trail_stats['distance_km'],20)
+            self.assertEqual(trail_stats['mean_rpe'],6)
+            self.assertEqual(trail_stats['feel_counts'],{'Strong':1})
+            self.assertEqual(summary['total']['sessions'],2)
+            self.assertEqual(summary['by_sport']['running']['effective_vo2max_n'],1)
+
+    def test_full_year_history(self):
+        self.tool.read=lambda *_:[]
+        result=self.tool.execute('summarize_activity_history',{'start_date':'2024-12-15','end_date':'2025-12-14','group_by':'month'})
+        self.assertEqual(result['status'],'ok'); self.assertEqual(sum(p['calendar_days'] for p in result['periods']),365)
+        self.assertEqual(len(result['periods']),13)
+        self.assertEqual(result['total']['sessions'],0)
+        self.assertEqual(self.tool.execute('summarize_activity_history',{'start_date':'2024-12-13','end_date':'2025-12-14'})['status'],'invalid_arguments')
+
+    def test_shared_cache_ttl_refresh_and_account(self):
+        now=[10]; calls=[]; ns=self.ns
+        ns['monotonic']=lambda:now[0]; ns['_open_activity_client']=lambda k:nullcontext(k)
+        def fetch(client,**kw): calls.append((client,kw)); return self.rows
+        ns['_fetch_all_activities']=fetch
+        fn=ns['_cached_activity_summaries']; params=ARGS|{'api_key':'A','activity_type':''}
+        self.assertIs(fn(**params),fn(**params,sort_by='name'))
+        self.assertEqual(len(calls),1)
+        fn(**(params|{'api_key':'B'})); self.assertEqual(len(calls),2)
+        fn(**params,refresh=True); self.assertEqual(len(calls),3)
+        now[0]+=901; fn(**params); self.assertEqual(len(calls),4)
+
+    def test_agent_only_injects_records_after_tool_call(self):
+        calls=[]
+        class Fake:
+            def __init__(self,**kw): pass
+            def bind_tools(self,schemas): calls.append(('schemas',schemas)); return self
+            def invoke(self,messages):
+                calls.append(('plan',messages))
+                return types.SimpleNamespace(tool_calls=[{'name':'search_activities','args':ARGS|{'limit':2}}])
+            def stream(self,messages):
+                calls.append(('answer',messages)); yield types.SimpleNamespace(content='Done.')
+        modules={'langchain_ollama':types.SimpleNamespace(ChatOllama=Fake),'langsmith':types.SimpleNamespace(tracing_context=lambda **kw:nullcontext())}
+        settings={'model':'test','reasoning':'off','thinking':False,'num_ctx':8192,'keep_alive':'2m'}
+        coach=KillianCoach()
+        with patch.dict(sys.modules,modules):
+            events=list(coach.analyse(account='TEST',day=DAY,health={'date':DAY.isoformat(),'numbers':{}},fetch_activities=lambda *_:self.rows,fetch_calendar=lambda _:{'errors':[],'days':[]},settings=settings,question='Find past activities',research=False,coaching=False,activity_tools=self.tool))
+            plan=json.loads(next(v for k,v in calls if k=='plan')[1][1])['personal_context']
+            answer=json.loads(next(v for k,v in calls if k=='answer')[1][1])
+            self.assertNotIn('activities',plan); self.assertNotIn('activities',answer['personal_context'])
+            self.assertIn('computed_training_windows',plan)
+            self.assertEqual(plan['computed_training_windows']['previous_30_days']['total']['sessions'],12)
+            self.assertEqual(answer['activity_tool_results'][0]['result']['returned_count'],2)
+            self.assertEqual(events[-1]['result']['activities_in_prompt'],0)
+            calls.clear()
+            def trend_invoke(self,messages):
+                calls.append(('plan',messages))
+                return types.SimpleNamespace(tool_calls=[{'name':'summarize_activity_history','args':ARGS|{'group_by':'week'}}])
+            Fake.invoke=trend_invoke
+            events=list(coach.analyse(account='TEST',day=DAY,health={'date':DAY.isoformat(),'numbers':{}},fetch_activities=lambda *_:self.rows,fetch_calendar=lambda _:{'errors':[],'days':[]},settings=settings,question='Fitness evolution',research=False,coaching=False,activity_tools=self.tool))
+            answer=json.loads(next(v for k,v in calls if k=='answer')[1][1])
+            self.assertEqual(answer['activity_tool_results'][0]['result']['group_by'],'week')
+            self.assertEqual(len(answer['activity_tool_results'][0]['result']['periods']),2)
+            trace=next(e for e in events if e.get('stage')=='tool_call' and e.get('message')=='summarize_activity_history')
+            self.assertEqual(trace['data']['group_by'],'week')
+            calls.clear()
+            list(coach.ask_without_personal_context(day=DAY,question='Generic question',system_prompt=None,research=False,settings=settings,coaching=False))
+            self.assertFalse(any(k=='schemas' for k,v in calls))
+            self.assertEqual(json.loads(calls[-1][1][1][1])['activity_tool_results'],[])
+
+    def test_empty_and_missing_data(self):
+        self.tool.read=lambda *_:[row(1,startTimeLocal=None),row(2,distance=None,averageHR=None)]
+        result=self.tool.execute('search_activities',ARGS)
+        self.assertEqual(result['excluded_missing_dates'],1)
+        self.assertEqual(result['total']['distance_km_missing_sessions'],1)
+        self.assertIsNone(result['activities'][0]['avg_hr_bpm'])
+        self.assertNotIn('effective_vo2max',result['activities'][0])
+
+if __name__=='__main__': unittest.main()

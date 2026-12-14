@@ -1,0 +1,13 @@
+Flask==3.1.3
+garmin-connect-personal-api-python==1.1.0
+pytest>=8,<9
+icalendar
+recurring-ical-events
+langchain-ollama
+kokoro==0.9.4
+soundfile
+numpy
+chromadb
+sentence-transformers
+
+PyMuPDF>=1.24,<2

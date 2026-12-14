@@ -1,0 +1,80 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+instance/
+.env
+*.log
+
+# macOS
+.DS_Store
+
+# Python virtual environments
+.venv/
+.venv-*/
+venv/
+env/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Environment variables and credentials
+.env
+.env.*
+!.env.example
+credentials*.json
+client_secret*.json
+*token*.json
+*.pem
+*.key
+
+# Flask instance and Garmin authentication
+/instance/
+
+# Personal athlete data and race goals
+/goals.json
+/goals-*.json
+
+# Private coaching knowledge and documents
+/2Inject/
+*.pdf
+*.epub
+
+# Local databases and vector stores
+*.db
+*.sqlite
+*.sqlite3
+chroma/
+chromadb/
+chroma_db/
+vectorstore/
+vectorstores/
+
+# Local caches and generated data
+.cache/
+cache/
+data/
+logs/
+*.log
+*.fit
+*.tcx
+*.gpx
+
+# Legacy local documentation
+/README-v23.txt
+/README.txt
+/setup.txt
+
+# External Garmin and calendar configuration
+connect-personal-api-key*
+google-calendar-ical-url*
+garmin-calendar-ical-url*
