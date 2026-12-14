@@ -1,8 +1,10 @@
 # Killian
 
-Local AI training assistant for endurance athletes. **v1.0.0**
+Local AI training assistant POC for endurance athletes. **v1.0.0**
 
-I built Killian to explore what a local language model could do with my Garmin training data. As a mountain and ultra runner, I wanted to go beyond the usual dashboards and ask questions about my training history, recovery and upcoming races, with access to sports science research when needed.
+This project connects by 2 biggest passions: Software Engineering and Ultra Running. 
+
+I built "Killian" to explore what a local language model could do with my Garmin training data. As a mountain and ultra runner, I wanted to go beyond the usual dashboards and ask questions about my training history, recovery and upcoming races, with access to sports science research when needed.
 
 It is also a personal AI engineering project. The interesting part for me is the integration: retrieving the right data, doing the calculations in Python, deciding when to use an LLM, and giving the model enough context to produce a useful answer.
 
