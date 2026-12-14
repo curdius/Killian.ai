@@ -1,6 +1,6 @@
 # Killian
 
-Local AI training assistant POC for endurance athletes. **v1.0.0**
+An AI Engineering POC and exploration project connecting my two passions: software engineering and ultra running. A local AI training assistant for endurance athletes, integrating Garmin Personal API data, sports science research and coaching knowledge.**v1.0.0**
 
 This project connects by 2 biggest passions: Software Engineering and Ultra Running. 
 
