@@ -7,9 +7,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 from contextlib import nullcontext
-import literature_tool as lit
-from build_literature import license_url, chunks
-from killian_coach import KillianCoach
+import killian.tools.literature_tool as lit
+from scripts.build_literature import license_url, chunks
+from killian.agent.killian_coach import KillianCoach
 
 class Tests(unittest.TestCase):
     def test_license_and_chunks(self):

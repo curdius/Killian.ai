@@ -1,8 +1,8 @@
 """Regression tests for subjective ratings, missing values and cached enrichment."""
 import unittest
 from contextlib import nullcontext
-from activity_feedback import FeedbackCache, feedback
-import test_activity_tools as fixtures
+from killian.activities.activity_feedback import FeedbackCache, feedback
+import tests.test_activity_tools as fixtures
 
 
 class FeedbackTests(unittest.TestCase):

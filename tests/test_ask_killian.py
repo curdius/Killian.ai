@@ -9,7 +9,7 @@ from pathlib import Path
 from contextlib import nullcontext
 from unittest.mock import patch
 from jinja2 import Environment
-from killian_coach import KillianCoach, ASK_SYSTEM
+from killian.agent.killian_coach import KillianCoach, ASK_SYSTEM
 
 SETTINGS = {'model':'qwen3.5:9b','reasoning':'off','thinking':False,'num_ctx':8192,'keep_alive':'2m'}
 
@@ -72,14 +72,16 @@ class AskTests(unittest.TestCase):
         self.assertTrue(any(e.get('message')=='search_pubmed' for e in events))
 
     def test_template(self):
-        tree=ast.parse(Path(__file__).with_name('app.py').read_text())
-        template=next(n.value.value for n in ast.walk(tree) if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='TEMPLATE' for t in n.targets))
+        template = (Path(__file__).resolve().parents[1] / 'killian/web/templates/index.html').read_text()
         env=Environment(autoescape=True)
         env.parse(template)
         ask=template[template.index('<section id="killian-ask"'):template.index('<div id="killian-panel"')]
         rendered=env.from_string(ask).render(ask_system=ASK_SYSTEM)
         self.assertIn(ASK_SYSTEM,__import__("html").unescape(rendered))
         self.assertNotIn('id="killian-settings-apply"',template)
-        self.assertIn('settings:currentSettings()',template)
+        javascript = (Path(__file__).resolve().parents[1] / 'killian/web/static/js/dashboard.js').read_text()
+        self.assertIn('settings:currentSettings()', javascript)
+        self.assertIn('settingsPanel.dataset.modelsUrl', javascript)
+        self.assertIn('data-models-url=', template)
 
 if __name__=='__main__': unittest.main()

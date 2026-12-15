@@ -5,7 +5,7 @@ import re
 os.environ.setdefault('HF_HUB_DISABLE_TELEMETRY','1')
 os.environ.setdefault('ANONYMIZED_TELEMETRY','False')
 from threading import RLock
-from pubmed_tool import TOPICS
+from killian.tools.pubmed_tool import TOPICS
 
 ROOT = Path(os.environ.get('KILLIAN_LIBRARY_DIR', str(Path.home()/'.config/garmin/literature'))).expanduser()
 MODEL = 'sentence-transformers/all-MiniLM-L6-v2'

@@ -1,7 +1,7 @@
 """Local coaching retrieval, deliberately separate from peer-reviewed evidence."""
 from __future__ import annotations
 import os
-from literature_tool import ROOT, MODEL
+from killian.tools.literature_tool import ROOT, MODEL
 
 COLLECTION = 'coaching_minilm_v1'
 

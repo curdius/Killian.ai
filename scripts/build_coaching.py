@@ -7,8 +7,8 @@ from pathlib import Path
 import re
 import unicodedata
 from collections import Counter
-from literature_tool import ROOT, MODEL
-from coaching_tool import COLLECTION
+from killian.tools.literature_tool import ROOT, MODEL
+from killian.tools.coaching_tool import COLLECTION
 
 STOP = {'related articles','train your way','subscribe to our newsletter','train for your passion','guidance and education in...'}
 
@@ -87,9 +87,17 @@ def split(text,tokenizer):
         yield text[part[0][0]:part[-1][1]].strip()
         if start+220>=len(offsets): break
 
+# The private PDF directory remains outside the package, at the project root.
+def default_pdf_directory():
+    root = Path(__file__).resolve().parents[1]
+    preferred = root / '2Inject'
+    legacy = root / '2inject'
+    return preferred if preferred.exists() or not legacy.exists() else legacy
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('path',type=Path,nargs='?',default=Path(__file__).resolve().parent/'2inject',help='One PDF or a folder of PDFs')
+    parser.add_argument('path',type=Path,nargs='?',default=default_pdf_directory(),help='One PDF or a folder of PDFs')
     parser.add_argument('--dry-run',action='store_true',help='Inspect extraction only; no embedding or database changes')
     parser.add_argument('--force',action='store_true',help='Re-embed unchanged PDFs as well')
     args=parser.parse_args(); path=args.path.expanduser()

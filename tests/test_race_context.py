@@ -7,7 +7,7 @@ from pathlib import Path
 from datetime import date
 from contextlib import nullcontext
 from jinja2 import Environment
-from race_context import RaceCache, coach_context, fetch_past, load_goals, years_ago
+from killian.context.race_context import RaceCache, coach_context, fetch_past, load_goals, years_ago
 
 TODAY = date(2026, 12, 13)
 RACE = {'activityId':1,'activityName':'Mountain race','eventType':{'typeKey':'race'},'activityType':{'typeKey':'trail_running'},'startTimeLocal':'2026-10-10 08:00:00','distance':50000,'elevationGain':3000,'elevationLoss':2800,'duration':25200,'elapsedDuration':26000,'comments':[{'comment':'Good legs'}],'description':'Rain'}
@@ -97,10 +97,9 @@ class TestRace(unittest.TestCase):
         self.assertEqual(len(r['past']),1)
 
     def test_race_panel_template(self):
-        # Extract the actual embedded Jinja template without importing Flask
+        # Extract the actual Jinja template without importing Flask
         # or contacting Garmin. Test the changed panel with real normalized rows.
-        tree=ast.parse(Path(__file__).with_name('app.py').read_text())
-        template=next(n.value.value for n in ast.walk(tree) if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='TEMPLATE' for t in n.targets))
+        template = (Path(__file__).resolve().parents[1] / 'killian/web/templates/index.html').read_text()
         env=Environment(autoescape=True)
         env.parse(template)
         panel=template[template.index('  {% if races %}'):template.index('  <nav class="view-tabs"')]

@@ -7,9 +7,9 @@ before limiting the detail records returned to the model.
 from datetime import date, datetime, timedelta
 from collections import defaultdict, Counter
 from statistics import median, mean
-from training_context import activity_start, sport, totals, number, TZ
-from activity_vo2max import effective_vo2max, display_estimate, sport_key, TRAIL_VO2MAX_EXCLUSION
-from activity_feedback import feedback
+from killian.context.training_context import activity_start, sport, totals, number, TZ
+from killian.activities.activity_vo2max import effective_vo2max, display_estimate, sport_key, TRAIL_VO2MAX_EXCLUSION
+from killian.activities.activity_feedback import feedback
 
 MAX_DAYS = 366
 MAX_ROWS = 500

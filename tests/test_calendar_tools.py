@@ -6,8 +6,8 @@ import types
 import unittest
 from unittest.mock import patch
 from contextlib import nullcontext
-from calendar_tools import CalendarTools
-from killian_coach import KillianCoach
+from killian.tools.calendar_tools import CalendarTools
+from killian.agent.killian_coach import KillianCoach
 
 
 class CalendarTests(unittest.TestCase):

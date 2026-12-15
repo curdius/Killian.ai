@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Garmin Activity Search</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
+</head>
+<body>
+{% macro terrain_icon(terrain) -%}
+  {% if terrain in ["Flat", "Hilly", "Mountain", "Epic Mountain"] %}
+    <svg class="terrain-icon{% if terrain == 'Epic Mountain' %} terrain-epic{% endif %}"
+         viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"
+         role="img" aria-label="{{ terrain }}">
+      <title>{{ terrain }}</title>
+      {% if terrain == "Flat" %}
+        <path d="M8 4 3 21M16 4l5 17M12 4v3m0 3v3m0 3v5"/>
+      {% elif terrain == "Hilly" %}
+        <path d="M2 19c3-1 4-9 8-9s5 6 8 6c2 0 3-2 4-3M2 21h20"/>
+      {% else %}
+        <path d="m2 20 8-15 5 9 3-5 4 11H2zM7 11l3 2 3-2"/>
+      {% endif %}
+    </svg>
+  {% else %}
+    —
+  {% endif %}
+{%- endmacro %}
+<main>
+  <h1>Garmin Activity Search</h1>
+  <p class="muted">Account: {{ account }} · Your browser talks only to this local Flask process. Search results and workout names are cached in memory only.</p>
+
+  {% if health %}
+  <section class="health-panel" aria-label="Daily recovery dashboard">
+    <div class="health-head">
+      <div class="health-date-nav">
+        {% if health_previous_url %}<a href="{{ health_previous_url }}" aria-label="Previous recovery day" title="Previous day">&#8592;</a>{% else %}<span aria-disabled="true">&#8592;</span>{% endif %}
+        <h2>Daily recovery · {{ health.date }}</h2>
+        {% if health_next_url %}<a href="{{ health_next_url }}" aria-label="Next recovery day" title="Next day">&#8594;</a>{% else %}<span aria-disabled="true" title="Today is the latest day">&#8594;</span>{% endif %}
+        <button type="button" id="recovery-speaker" class="recovery-speaker" aria-label="Listen to recovery briefing" title="Listen to AI recovery briefing" data-url="{{ url_for('recovery_audio', day=health.date) }}">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+        </button>
+        <button type="button" class="killian-button" id="killian-button" title="Ask Killian about recovery and planned training" data-url="{{ url_for('killian_analysis', day=health.date) }}">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2Z"/><path d="M20 2v5M17.5 4.5h5M4 17v5M1.5 19.5h5"/></svg> Killian
+        </button>
+        <button type="button" id="killian-ask-toggle" class="killian-button" aria-controls="killian-ask" aria-expanded="false">Ask Killian</button>
+        <button type="button" id="killian-settings-toggle" class="killian-button" aria-controls="killian-settings" aria-expanded="false" title="Killian settings">⚙ Settings</button>
+      </div>
+      <div class="health-meta">Snapshot {{ health.fetched_at }} · cached for today {% if health_today_url %}<a href="{{ health_today_url }}">Today</a>{% endif %}<a href="{{ health_refresh_url }}">Refresh health</a></div>
+    </div>
+    <div id="recovery-audio" class="recovery-audio" hidden>
+      <div class="recovery-audio-status" role="status" aria-live="polite">
+        <span id="recovery-spinner" class="recovery-spinner" aria-hidden="true" hidden></span>
+        <span id="recovery-audio-status"></span>
+      </div>
+      <div id="recovery-audio-content" class="recovery-audio-content" hidden>
+        <audio id="recovery-player" controls preload="none" aria-label="Recovery briefing audio"></audio>
+        <p id="recovery-transcript" class="recovery-transcript"></p>
+      </div>
+    </div>
+    <!-- Settings are browser preferences, not a server-side athlete profile. -->
+    <section id="killian-settings" class="killian-settings" data-models-url="{{ url_for('killian_models') }}" hidden>
+      <strong>Killian settings</strong>
+      <p id="killian-settings-status" role="status" class="killian-meta"></p>
+      <div class="killian-settings-grid">
+        <label>Language model<select id="killian-model"></select></label>
+        <label>Reasoning mode<select id="killian-reasoning"><option value="auto">Auto</option><option value="off">Off</option><option value="on">On</option></select></label>
+        <label>Context window<select id="killian-context"><option value="8192">8K</option><option value="16384">16K</option><option value="32768">32K</option></select></label>
+        <label>Generation token budget<select id="killian-output"><option value="0">Auto (model profile)</option><option value="1024">1,024</option><option value="2048">2,048</option><option value="4096">4,096</option><option value="8192">8,192</option><option value="16384">16,384</option><option value="-1">No explicit cap</option></select></label>
+        <label>Agent execution<select id="killian-agent-mode"><option value="react">ReAct · investigate</option><option value="single">Single-pass · plan once</option></select></label>
+        <label>Investigation rounds<select id="killian-agent-rounds"><option value="1">1</option><option value="2">2</option><option value="3" selected>3 (default)</option><option value="5">5</option></select></label>
+        <label>Total tool attempts<select id="killian-agent-calls"><option value="2">2</option><option value="4">4</option><option value="6" selected>6 (default)</option><option value="10">10</option></select></label>
+        <label>Investigation time budget<select id="killian-agent-minutes"><option value="5">5 minutes</option><option value="10" selected>10 minutes (default)</option><option value="20">20 minutes</option></select></label>
+        <label>Keep model in memory<select id="killian-keep"><option value="0">Unload immediately</option><option value="2m">2 minutes (default)</option><option value="5m">5 minutes</option><option value="15m">15 minutes</option><option value="-1">Until unloaded</option></select></label>
+      </div>
+      <div class="killian-actions"><button class="killian-button" type="button" id="killian-settings-reload">Refresh models</button></div>
+      <p class="killian-meta">Changes apply automatically to the next question or analysis. Recovery narration uses its own model. Larger contexts and thinking budgets may use more memory. The generation budget applies to ReAct planning, the answer and citation repair; single-pass planning uses a separate limit. Reasoning may use some of that budget. No explicit cap still has context and runtime constraints. ReAct limits are shared across all investigation rounds; the time budget is checked between actions, excludes final synthesis and cannot interrupt an in-flight call. Single-pass ignores these investigation limits.</p>
+    </section>
+    <!-- One-shot question editor. No question history is sent or saved. -->
+    <section id="killian-ask" class="killian-ask" hidden>
+      <strong>Ask Killian</strong>
+      <p class="killian-meta">One question at a time. Uses the selected recovery date and current model settings. No chat history.</p>
+      <label for="killian-question">Question</label>
+      <textarea id="killian-question" rows="3" maxlength="3000" placeholder="How should I adjust my training for the next week given my recent load and race goals?"></textarea>
+      <details>
+        <summary>System prompt (editable)</summary>
+        <label for="killian-system-prompt">Instructions for this question</label>
+        <textarea id="killian-system-prompt" rows="7" maxlength="6000">{{ ask_system }}</textarea>
+        <button class="killian-button" type="button" id="killian-prompt-reset">Reset default prompt</button>
+        <p class="killian-meta">Changes affect Ask Killian only. Data safety and citation rules remain in place.</p>
+      </details>
+      <div class="ask-options">
+        <label><input type="checkbox" id="killian-ask-context" checked> Include Garmin context, goals and training calendar tool</label>
+        <label><input type="checkbox" id="killian-ask-research" checked> Use scientific literature and PubMed tools</label>
+        <label><input type="checkbox" id="killian-ask-coaching" checked> Use local coaching knowledge (Uphill Athlete PDFs)</label>
+        {% if account == "MAIN_USER" %}<label><input type="checkbox" id="killian-ask-availability"> Allow Google calendar busy slots (no appointment details; requires personal context)</label>{% endif %}
+      </div>
+      <div class="killian-actions"><button class="killian-button" type="button" id="killian-ask-submit">Ask</button></div>
+    </section>
+    <div id="killian-panel" class="killian-panel" hidden>
+      <div class="killian-status" role="status" aria-live="polite"><span class="recovery-spinner" id="killian-spinner" hidden aria-hidden="true"></span><strong id="killian-status"></strong></div>
+      <div id="killian-meta" class="killian-meta"></div>
+      <div id="killian-warnings" class="killian-warnings" hidden></div>
+      <div id="killian-text" class="killian-text" aria-live="polite"></div>
+      <div id="killian-sources" hidden></div>
+      <div class="killian-meta">AI interpretation, not medical advice. Calendar access is read-only. Google busy slots are optional; free time is not confirmed.</div>
+      <div class="killian-actions">
+        <button type="button" id="killian-refresh" class="killian-button" hidden>Refresh analysis</button>
+        <button type="button" id="killian-speaker" class="killian-button" hidden aria-label="Listen to Killian analysis" title="Listen to Killian analysis" data-url="{{ url_for('killian_audio', day=health.date) }}">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg> Listen
+        </button>
+        <div class="killian-audio-status" role="status" aria-live="polite"><span class="recovery-spinner" id="killian-audio-spinner" hidden aria-hidden="true"></span><span id="killian-audio-status"></span></div>
+      </div>
+      <audio id="killian-player" controls preload="none" hidden aria-label="Killian analysis audio"></audio>
+    </div>
+    <div class="health-grid">
+      <div class="health-card">
+        <div class="health-label">Resting heart rate</div>
+        <div class="health-value">{{ health.rhr }}</div>
+        <div class="health-day-delta">{{ health.rhr_previous_delta }}</div>
+        <div class="health-sub">7d RHR: <strong>{{ health.rhr_avg }}</strong><br>{{ health.rhr_delta }}</div>
+      </div>
+      <div class="health-card">
+        <div class="health-label">Overnight HRV</div>
+        <div class="health-value">{{ health.hrv }}</div>
+        <div class="health-day-delta">{{ health.hrv_previous_delta }}</div>
+        <div class="health-sub">7d HRV: <strong>{{ health.hrv_avg }}</strong> · {{ health.hrv_delta }}<br>Baseline: {{ health.hrv_baseline }}<br>Status: {{ health.hrv_status }}</div>
+      </div>
+      <div class="health-card">
+        <div class="health-sleep-top">
+          <div><div class="health-label">Sleep score</div><div class="health-value">{{ health.sleep_score }}</div><div class="health-day-delta">{{ health.sleep_score_previous_delta }}</div></div>
+          <div><div class="health-label">Total sleep</div><div class="health-value">{{ health.sleep_duration }}</div><div class="health-day-delta">{{ health.sleep_duration_previous_delta }}</div></div>
+        </div>
+        {% if health.stage_complete %}
+        <div class="sleep-bar" role="img" aria-label="Distribution of recorded sleep stages including awake time">
+          {% for stage in health.stages %}<div class="stage-{{ stage.css }}" style="width: {{ stage.pct }}%" title="{{ stage.label }}: {{ stage.duration }} ({{ stage.pct|round|int }}%)"></div>{% endfor %}
+        </div>
+        {% endif %}
+        <div class="sleep-legend">
+          {% for stage in health.stages %}<span><i class="sleep-dot stage-{{ stage.css }}"></i>{{ stage.label }} {{ stage.duration }}{% if stage.pct is not none %} ({{ stage.pct|round|int }}%){% endif %}</span>{% endfor %}
+        </div>
+        {% if health.stage_complete %}<div class="health-sub">% of recorded stages, including awake time</div>{% endif %}
+      </div>
+      <div class="health-card">
+        <div class="health-label">Running VO₂ max</div>
+        <div class="health-value">{{ health.vo2 }}</div>
+        <div class="health-sub">ml/kg/min · {{ health.vo2_date }}</div>
+        <div class="health-label" style="margin-top: 8px">Body Battery at wake</div>
+        <div class="health-value">{{ health.wake_battery }}</div>
+      </div>
+    </div>
+    <div class="health-extra">
+      <span>Sleep HR <strong>{{ health.sleep_hr }}</strong></span>
+      <span>Sleep respiration <strong>{{ health.respiration }}</strong></span>
+      <span>Sleep stress <strong>{{ health.sleep_stress }}</strong></span>
+    </div>
+    {% if health.failures %}<div class="health-note">Could not retrieve: {{ health.failures|join(', ') }}. Other metrics and activity search remain available.</div>{% endif %}
+    {% if health.previous_failures %}<div class="health-note">Previous day data incomplete: {{ health.previous_failures|join(', ') }}.</div>{% endif %}
+    <div class="health-note">— = not available. Refresh after syncing the watch. Daily values are estimates from Garmin, not a live recovery assessment.</div>
+  </section>
+  {% endif %}
+
+  {% if races %}
+  {% macro metric(value, suffix='', decimals=0) %}{% if value is not none %}{{ ('%.*f'|format(decimals,value)) }}{{ suffix }}{% else %}—{% endif %}{% endmacro %}
+  <section class="race-panels" aria-label="Race history and objectives">
+    <div class="race-toolbar"><span>Race history &amp; local goals · {{ races.as_of }} {{ races.fetched_at }} · cached for the day</span><a href="{{ races_refresh_url }}">Refresh races</a></div>
+    <details class="race-panel">
+      <summary>Past races · {% if races.past is none %}Unavailable{% else %}{{ races.past|length }}{% endif %} · Last 5 years</summary>
+      <p class="race-small">{{ races.first }} to {{ races.as_of }} · Garmin activities classified as Race. Pace uses recorded duration, not elapsed time.</p>
+      {% if races.past_error %}<p>{{ races.past_error }}</p>
+      {% elif not races.past %}<p>No race-tagged activities returned.</p>
+      {% else %}<div class="race-scroll"><table><thead><tr><th>Date</th><th>Race</th><th>Sport</th><th>Distance</th><th>D+</th><th>D−</th><th>Duration</th><th>Elapsed</th><th>Avg pace</th><th>Avg HR</th><th>Notes</th></tr></thead><tbody>
+      {% for r in races.past %}<tr><td>{{ r.date }}</td><td>{{ r.name }}</td><td>{{ r.sport or '—' }}</td><td>{{ metric(r.km,' km',2) }}</td><td>{{ metric(r.gain_m,' m') }}</td><td>{{ metric(r.loss_m,' m') }}</td><td>{{ race_duration(r.duration_s) }}</td><td>{{ race_duration(r.elapsed_s) }}</td><td>{{ race_pace(r.pace_s_km) }}</td><td>{{ metric(r.avg_hr,' bpm') }}</td><td class="race-notes">{{ r.notes or '—' }}</td></tr>{% endfor %}
+      </tbody></table></div>{% endif %}
+    </details>
+    <details class="race-panel">
+      <summary>Next races · {% if races.next is none %}Unavailable{% else %}{{ races.next|length }}{% endif %}</summary>
+      <p class="race-small">Source: {{ races.goals_file }} · Edit the file and click Refresh races. Example goals are displayed but excluded from Killian’s analysis until you remove the example flag or set it to false.</p>
+      {% if races.next_error %}<p>{{ races.next_error }}</p>
+      {% elif not races.next %}<p>No upcoming goals configured.</p>
+      {% else %}<div class="race-scroll"><table><thead><tr><th>Date</th><th>Race</th><th>Sport</th><th>Days away</th><th>Distance</th><th>D+</th><th>D+ / km</th><th>Priority</th><th>Notes</th></tr></thead><tbody>
+      {% for r in races.next %}<tr><td>{{ r.date }}</td><td>{{ r.name }}{% if r.example %} <small>(example)</small>{% endif %}</td><td>{{ r.sport or '—' }}</td><td>{{ r.days_until }}</td><td>{{ metric(r.km,' km',2) }}</td><td>{{ metric(r.gain_m,' m') }}</td><td>{{ metric(r.vertical_m_per_km,' m',1) }}</td><td>{{ r.priority or '—' }}</td><td class="race-notes">{{ r.notes or '—' }}</td></tr>{% endfor %}
+      </tbody></table></div>{% endif %}
+    </details>
+  </section>
+  {% endif %}
+
+  {% if athlete %}
+  <section class="race-panels" aria-label="Athlete data">
+    <div class="race-toolbar"><span>Athlete profile · {{ athlete.as_of }} {{ athlete.fetched_at }} · cached for the day</span><a href="{{ athlete_refresh_url }}">Refresh athlete data</a></div>
+    <details class="race-panel">
+      <summary>Athlete data · Garmin profile &amp; sport-specific HR zones</summary>
+      <p class="race-small">Current settings, not historical. Missing values are unavailable from Garmin; no threshold HR is included. Running VO₂ max only.</p>
+      {% if athlete.unavailable_requests %}<p class="race-small">Unavailable: {{ athlete.unavailable_requests|join(', ') }}</p>{% endif %}
+      {% set body = athlete.body_composition or {} %}{% set vo2 = athlete.running_vo2max or {} %}
+      <div class="race-scroll"><table><tbody>
+        {% for label, value in [('Age', metric(athlete.chronological_age_years,' years',1)), ('Fitness age',metric(athlete.fitness_age_years,' years',1)), ('Height',metric(athlete.height_cm,' cm',1)), ('Weight',metric(body.get('weight_kg'),' kg',2)), ('Body fat',metric(body.get('body_fat_pct'),' %',1)), ('BMI',metric(body.get('bmi'),'',1)), ('Weight date',body.get('measured_on') or '—'), ('Running VO₂ max',metric(vo2.get('value_ml_kg_min'),' ml/kg/min',1)), ('VO₂ max date',vo2.get('measured_on') or '—'), ('Available training days',athlete.available_training_days|join(', ') if athlete.available_training_days else '—'), ('Preferred long training days',athlete.preferred_long_training_days|join(', ') if athlete.preferred_long_training_days else '—')] %}
+        <tr><th>{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}
+      </tbody></table></div>
+      <p class="race-small">HR ranges in bpm. DEFAULT applies when there is no sport-specific configuration. Values are current, not historic.</p>
+      {% if athlete.sport_hr_zones %}<div class="race-scroll"><table><thead><tr><th>Sport</th><th>Method</th><th>Max HR</th><th>Resting HR used</th><th>Auto RHR</th>{% for n in range(1,6) %}<th>Z{{ n }}</th>{% endfor %}</tr></thead><tbody>
+        {% for z in athlete.sport_hr_zones %}<tr><td>{{ z.sport }}</td><td>{{ z.get('calculation_method') or '—' }}</td><td>{{ metric(z.get('max_hr_bpm'),' bpm') }}</td><td>{{ metric(z.get('resting_hr_used_bpm'),' bpm') }}</td><td>{{ z.get('resting_hr_auto_update') if z.get('resting_hr_auto_update') is not none else '—' }}</td>
+        {% for n in range(1,6) %}{% set key = 'Z' ~ n %}{% set bounds = z.get('zone_ranges_bpm',{}).get(key) %}{% set floor = z.zone_floors_bpm.get(key) %}<td>{% if bounds %}{{ bounds[0] }}–{{ bounds[1] if bounds[1] is not none else '?' }}{% elif floor is not none %}floor {{ floor }}{% else %}—{% endif %}</td>{% endfor %}</tr>{% endfor %}
+      </tbody></table></div>{% else %}<p>HR zones unavailable.</p>{% endif %}
+    </details>
+  </section>
+  {% endif %}
+
+  <nav class="view-tabs" aria-label="Training views">
+    <a href="{{ activities_tab_url }}"{% if tab == 'activities' %} aria-current="page"{% endif %}>Activity exploration</a>
+    <a href="{{ training_tab_url }}"{% if tab == 'training' %} aria-current="page"{% endif %}>Training histogram per week</a>
+    <a href="{{ calendar_tab_url }}"{% if tab == 'calendar' %} aria-current="page"{% endif %}>Weekly calendar</a>
+  </nav>
+
+  {% if tab == 'calendar' %}
+  <section class="calendar-panel" aria-label="Weekly calendar">
+    <div class="calendar-toolbar">
+      <a class="calendar-nav" href="{{ calendar_previous_url }}" aria-label="Previous week">←</a>
+      <div class="calendar-heading"><h2>Week {{ calendar.week }} · {{ calendar.label }}</h2><span>Europe/Zurich</span></div>
+      <a class="calendar-nav" href="{{ calendar_next_url }}" aria-label="Next week">→</a>
+      <a class="calendar-nav calendar-today" href="{{ calendar_today_url }}">This week</a>
+    </div>
+    <form class="calendar-controls" method="get">
+      <input type="hidden" name="tab" value="calendar">
+      {% for key, value in calendar_form_state.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+      <input type="hidden" name="calendar_filters" value="1">
+      <label><input type="checkbox" name="show_google" value="1" {% if show_google %}checked{% endif %} onchange="this.form.requestSubmit()"><span class="calendar-dot google"></span> Google Calendar</label>
+      <label><input type="checkbox" name="show_garmin" value="1" {% if show_garmin %}checked{% endif %} onchange="this.form.requestSubmit()"><span class="calendar-dot garmin"></span> Garmin Calendar</label>
+      <button type="submit" name="calendar_refresh" value="1">Refresh calendars</button>
+    </form>
+    {% for message in calendar.errors %}<div class="notice error">{{ message }}</div>{% endfor %}
+    {% if not show_google and not show_garmin %}<p class="wk-note">Select a calendar to show its events.</p>{% endif %}
+    <div class="calendar-scroll">
+      <div class="calendar-grid">
+        {% for day in calendar.days %}
+        <div class="calendar-day{% if day.today %} calendar-current-day{% endif %}">
+          <h3>{{ day.label }}{% if day.today %}<small>Today</small>{% endif %}</h3>
+          {% for event in day.events %}
+          <details class="calendar-event {{ event.source }}">
+            <summary><span class="calendar-event-time">{{ event.time }}</span><strong>{% if event.continues_before %}← {% endif %}{{ event.title }}{% if event.continues_after %} →{% endif %}</strong></summary>
+            <div class="calendar-details"><small>{{ 'Google Calendar' if event.source == 'google' else 'Garmin Calendar' }}</small>{% if event.location %}<div>{{ event.location }}</div>{% endif %}{% if event.description %}<p>{{ event.description }}</p>{% endif %}</div>
+          </details>
+          {% else %}<div class="calendar-empty">—</div>{% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    <p class="wk-note">Read-only calendar subscriptions. Events are shown in local Swiss time, with all-day events first. Feed data is cached for 15 minutes; refresh to retrieve the latest published version.</p>
+  </section>
+  {% elif tab == 'training' %}
+  <form method="get">
+    <input type="hidden" name="tab" value="training">
+    <input type="hidden" name="health_date" value="{{ health_date }}">
+    {% for key, value in calendar_state.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    {% for key, value in activity_state.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    <label>Date range
+      <select id="date_range" onchange="applyDateRange(this.value)">
+        <option value="">Custom range</option>
+        <option value="today">Today</option>
+        <option value="this_week">This week</option>
+        <option value="this_month">This month</option>
+        <option value="last_3_months">Last 3 months</option>
+        <option value="last_6_months">Last 6 months</option>
+        <option value="this_year">This year</option>
+        <option value="since_2016">Since 2016</option>
+      </select>
+    </label>
+    <label>From date <input id="start_date" type="date" name="training_start" value="{{ training_start }}" required></label>
+    <label>To date <input id="end_date" type="date" name="training_end" value="{{ training_end }}" required></label>
+    <button type="submit" class="apply-filters">Apply range</button>
+    <button type="submit" name="training_refresh" value="1">Refresh training</button>
+  </form>
+  {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+  {% if warning %}<div class="notice">{{ warning }}</div>{% endif %}
+  {% if weekly %}
+  <section class="weekly-panel" aria-label="Weekly training histogram">
+    <div class="health-head"><h2>Training volume · {{ weekly.weeks|length }} weeks</h2><div class="health-meta">Snapshot {{ weekly.fetched_at }} · cached for today</div></div>
+    <div class="weekly-summary">
+      <div><span>Aerobic time · {{ weekly.aerobic_count }} sessions</span><strong>{{ weekly.total_aerobic }}</strong></div>
+      <div><span>Recorded aerobic distance</span><strong>{{ weekly.total_distance }}</strong></div>
+      <div><span>Recorded aerobic D+</span><strong>{{ weekly.total_gain }}{% if weekly.missing_gain and weekly.total_gain != '—' %}†{% endif %}</strong></div>
+      <div><span>Recorded aerobic D−</span><strong>{{ weekly.total_loss }}{% if weekly.missing_loss and weekly.total_loss != '—' %}†{% endif %}</strong></div>
+      <div><span>Strength time · {{ weekly.strength_count }} sessions</span><strong>{{ weekly.total_strength }}</strong></div>
+    </div>
+    <div class="weekly-legend"><span><i class="wk-running"></i>Running (all types)</span><span><i class="wk-stairs"></i>Stair climbing</span><span><i class="wk-elliptical"></i>Elliptical</span></div>
+    {% macro metrics_tip(label, totals, duration, distance) -%}
+{{ label }} · {{ duration }}{% if totals.missing_duration %}†{% endif %}
+{{ totals.count }} sessions · {{ distance }}{% if totals.missing_distance %}†{% endif %}{% if totals.gain or totals.missing_gain %}
+{{ totals.gain|round|int }} m D+{% if totals.missing_gain %}†{% endif %}{% endif %}
+    {%- endmacro %}
+    {% macro week_tip(w, kind) -%}
+{{ w.label }} · {{ w.start.strftime('%d %b') }} – {{ w.end.strftime('%d %b') }}{% if w.partial %} (partial){% endif %}
+{% if kind == 'strength' -%}
+Strength training: {{ w.strength_label }}{% if w.strength.missing_duration %}†{% endif %}
+{{ w.strength.count }} sessions
+{%- else -%}
+Total aerobic: {{ w.duration_label }}{% if w.aerobic.missing_duration %}†{% endif %} · {{ w.distance_label }}{% if w.aerobic.missing_distance %}†{% endif %}
+{{ w.aerobic.count }} sessions
+{% for s in w.segments if s.count -%}
+{{ s.label }}: {{ s.duration_label }}{% if s.missing_duration %}†{% endif %} · {{ s.distance_label }}{% if s.missing_distance %}†{% endif %}
+{% endfor -%}
+{% endif -%}
+    {%- endmacro %}
+    <div class="weekly-scroll" tabindex="0" aria-label="Weekly training charts, scroll horizontally for more weeks">
+      <div class="weekly-charts" style="--weeks: {{ weekly.weeks|length }}; min-width: max(100%, {{ 45 + weekly.weeks|length * 60 }}px)">
+      {% for kind, title, unit in [('duration', 'Aerobic duration', 'h'), ('distance', 'Aerobic distance', 'km'), ('strength', 'Strength training', 'h')] %}
+        <section class="wk-chart" aria-label="{{ title }} per week">
+          <h3>{{ title }} ({{ unit }})</h3>
+          <div class="wk-chart-layout">
+            <div class="wk-y-axis" aria-hidden="true">{% for tick in weekly.axes[kind].ticks %}<span style="bottom:{{ tick.pct }}%">{{ tick.label }}</span>{% endfor %}</div>
+            <div class="wk-plot">
+              <div class="wk-grid-lines" aria-hidden="true">{% for tick in weekly.axes[kind].ticks %}<span style="bottom:{{ tick.pct }}%"></span>{% endfor %}</div>
+              <div class="wk-columns">
+                {% for w in weekly.weeks %}
+                  {% set total_tip = week_tip(w, kind) %}
+                  {% set pct = w.duration_pct if kind == 'duration' else (w.distance_pct if kind == 'distance' else w.strength_pct) %}
+                  {% set value = w.duration_label if kind == 'duration' else (w.distance_label if kind == 'distance' else w.strength_label) %}
+                  <div class="wk-column">
+                    <div class="wk-track">
+                      {% if kind == 'duration' %}
+                        {% for s in w.segments if s.duration_pct > 0 %}
+                          {% set segment_tip %}{{ w.label }}
+{{ metrics_tip(s.label, s, s.duration_label, s.distance_label) }}{% if s.key == 'running' %}{% for r in w.running_breakdown %}
+{{ r.label }}: {{ r.duration_label }} · {{ r.distance_label }} · {{ r.count }} sessions{% if r.missing_duration or r.missing_distance %}†{% endif %}{% endfor %}{% endif %}{% endset %}
+                          <button type="button" class="wk-{{ s.key }}" style="height:{{ s.duration_pct }}%" data-tip="{{ segment_tip|trim }}" aria-label="{{ w.label }} {{ s.label }} {{ s.duration_label }}" aria-expanded="false"></button>
+                        {% endfor %}
+                      {% elif pct > 0 %}
+                        <button type="button" class="wk-{{ kind }}" style="height:{{ pct }}%" data-tip="{{ total_tip|trim }}" aria-label="{{ w.label }} {{ title }} {{ value }}" aria-expanded="false"></button>
+                      {% endif %}
+                      <button type="button" class="wk-total" style="bottom:{{ pct }}%" data-tip="{{ total_tip|trim }}" aria-label="{{ w.label }} {{ title }} total {{ value }}" aria-expanded="false">{% if kind == 'distance' %}{{ '%.1f'|format(w.aerobic.metres / 1000) }}{% elif kind == 'strength' %}{{ '%.1f'|format(w.strength.seconds / 3600) }}{% else %}{{ '%.1f'|format(w.aerobic.seconds / 3600) }}{% endif %}{% if (kind == 'duration' and w.aerobic.missing_duration) or (kind == 'distance' and w.aerobic.missing_distance) or (kind == 'strength' and w.strength.missing_duration) %}†{% endif %}</button>
+                    </div>
+                    <button type="button" class="wk-week-button" data-tip="{{ total_tip|trim }}" aria-label="{{ w.label }} {{ title }} details" aria-expanded="false">W{{ w.label[-2:] }}{% if w.partial %}*{% endif %}</button>
+                    <span class="wk-foot">{{ w.start.strftime('%d %b') }}</span>
+                    {% if kind == 'strength' %}<span class="wk-foot">{{ w.strength.count }} sessions</span>{% endif %}
+                  </div>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+        </section>
+      {% endfor %}
+      </div>
+    </div>
+    <div id="weekly-tooltip" class="wk-tooltip" role="tooltip" hidden></div>
+    <section class="wk-range-summary" aria-label="Aerobic breakdown for the selected range">
+      <h3>Aerobic breakdown · {{ training_start }} to {{ training_end }}</h3>
+      {% if weekly.breakdown %}
+      <div class="table-wrap"><table>
+        <thead><tr><th>Sport</th><th>Duration</th><th>Distance</th><th>D+</th><th>Sessions</th></tr></thead>
+        <tbody>{% for s in weekly.breakdown %}<tr><td>{{ s.label }}</td><td>{{ s.duration_label }}{% if s.missing_duration %}†{% endif %}</td><td>{{ s.distance_label }}{% if s.missing_distance %}†{% endif %}</td><td>{% if s.missing_gain == s.count %}—{% else %}{{ s.gain|round|int }} m{% if s.missing_gain %}†{% endif %}{% endif %}</td><td>{{ s.count }}</td></tr>{% endfor %}</tbody>
+        <tfoot><tr class="wk-sum"><td>Total aerobic</td><td>{{ weekly.total_aerobic }}{% if weekly.weeks|selectattr('aerobic.missing_duration')|list %}†{% endif %}</td><td>{{ weekly.total_distance }}{% if weekly.missing_distance %}†{% endif %}</td><td>{{ weekly.total_gain }}{% if weekly.missing_gain and weekly.total_gain != '—' %}†{% endif %}</td><td>{{ weekly.aerobic_count }}</td></tr></tfoot>
+      </table></div>
+      {% else %}<p class="wk-note">No aerobic activities in this range.</p>{% endif %}
+    </section>
+    <p class="wk-note">Monday–Sunday weeks. * Partial week: only dates within the selected range are counted. Aerobic volume includes all running types, stair climbing and elliptical only. Duration uses Garmin's recorded activity duration, not time in HR zones. Distance sums recorded distance, including gym distance if supplied; no conversion of floors or steps to kilometres. Strength is separate and counted by duration and number of sessions.</p>
+    {% if weekly.missing_duration or weekly.missing_distance %}<p class="wk-note">† Incomplete recorded totals: {{ weekly.missing_duration }} included activities lack duration; {{ weekly.missing_distance }} aerobic activities lack distance. Missing measurements are not estimated.</p>{% endif %}
+    {% if weekly.missing_gain or weekly.missing_loss %}<p class="wk-note">† Elevation totals sum recorded aerobic activities only: {{ weekly.missing_gain }} lack D+, {{ weekly.missing_loss }} lack D−. Missing measurements are not estimated.</p>{% endif %}
+    {% if weekly.skipped_date or weekly.excluded %}<p class="wk-note">{{ weekly.excluded }} activities outside the selected training categories excluded.{% if weekly.skipped_date %} {{ weekly.skipped_date }} activities could not be dated.{% endif %}</p>{% endif %}
+  </section>
+  {% endif %}
+  {% else %}
+  <form method="get">
+    <input type="hidden" name="tab" value="activities">
+    <input type="hidden" name="health_date" value="{{ health_date }}">
+    {% for key, value in calendar_state.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    {% for key, value in training_state.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    <input type="hidden" name="searched" value="1">
+    <input type="hidden" name="sort" value="{{ sort_by }}">
+    <input type="hidden" name="direction" value="{{ direction }}">
+    <label>Date range
+      <select id="date_range" onchange="applyDateRange(this.value)">
+        <option value="">Custom range</option>
+        <option value="today">Today</option>
+        <option value="this_week">This week</option>
+        <option value="this_month">This month</option>
+        <option value="last_3_months">Last 3 months</option>
+        <option value="last_6_months">Last 6 months</option>
+        <option value="this_year">This year</option>
+        <option value="since_2016">Since 2016</option>
+      </select>
+    </label>
+    <label>From date <input id="start_date" type="date" name="start_date" value="{{ start_date }}"></label>
+    <label>To date <input id="end_date" type="date" name="end_date" value="{{ end_date }}"></label>
+    <label>Sport type
+      <select name="activity_type">
+        {% for value, label in sport_types %}
+          <option value="{{ value }}" {% if value == activity_type %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit" name="refresh" value="1">Search</button>
+    <label>Min distance (km)
+      <input type="number" name="min_distance" min="0" step="any" placeholder="Any" value="{{ filters.min_distance }}">
+    </label>
+    <label>Max distance (km)
+      <input type="number" name="max_distance" min="0" step="any" placeholder="Any" value="{{ filters.max_distance }}">
+    </label>
+    <label>Min elevation D+ (m)
+      <input type="number" name="min_elevation" min="0" step="any" placeholder="Any" value="{{ filters.min_elevation }}">
+    </label>
+    <label>Max elevation D+ (m)
+      <input type="number" name="max_elevation" min="0" step="any" placeholder="Any" value="{{ filters.max_elevation }}">
+    </label>
+    <button type="submit" class="apply-filters">Apply filters</button>
+  </form>
+
+  {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+  {% if warning %}<div class="notice">{{ warning }}</div>{% endif %}
+
+  {% if rows %}
+  <div id="activity-grid-controls" class="activity-grid-controls" hidden>
+    <button id="activity-grid-left" type="button" aria-label="Scroll activity columns left" aria-controls="activity-grid-scroll">← Left</button>
+    <span class="muted" style="margin:0">Scroll sideways to view all columns</span>
+    <button id="activity-grid-right" type="button" aria-label="Scroll activity columns right" aria-controls="activity-grid-scroll">Right →</button>
+  </div>
+  <div id="activity-grid-top" class="activity-grid-top" tabindex="0" role="region" aria-label="Horizontal activity grid scrollbar" hidden><div></div></div>
+  {% endif %}
+  <div class="table-wrap{% if rows %} activity-grid-scroll{% endif %}"{% if rows %} id="activity-grid-scroll" tabindex="0" role="region" aria-label="Activity results, scroll for more columns and rows"{% endif %}>
+    {% if rows %}
+    <table id="activity-grid">
+      <thead><tr><th class="sortable" scope="col"{% if sort_by == "date" %} aria-sort="{{ 'ascending' if direction == 'asc' else 'descending' }}"{% endif %}><a href="{{ sort_url('date') }}">Date</a></th><th>Terrain</th><th class="sortable" scope="col"{% if sort_by == "name" %} aria-sort="{{ 'ascending' if direction == 'asc' else 'descending' }}"{% endif %}><a href="{{ sort_url('name') }}">Name</a></th><th>Session type</th><th class="sortable" scope="col"{% if sort_by == "workout" %} aria-sort="{{ 'ascending' if direction == 'asc' else 'descending' }}"{% endif %}><a href="{{ sort_url('workout') }}">Workout</a></th><th class="sortable" scope="col"{% if sort_by == "sport" %} aria-sort="{{ 'ascending' if direction == 'asc' else 'descending' }}"{% endif %}><a href="{{ sort_url('sport') }}">Sport</a></th><th class="sortable" scope="col"{% if sort_by == "distance" %} aria-sort="{{ 'ascending' if direction == 'asc' else 'descending' }}"{% endif %}><a href="{{ sort_url('distance') }}">Distance</a></th><th>Duration</th><th class="sortable" scope="col"{% if sort_by == "elevation" %} aria-sort="{{ 'ascending' if direction == 'asc' else 'descending' }}"{% endif %}><a href="{{ sort_url('elevation') }}">Elevation</a></th><th>Calories</th><th>Avg HR</th><th class="sortable" scope="col"{% if sort_by == "effective_vo2max" %} aria-sort="{{ 'ascending' if direction == 'asc' else 'descending' }}"{% endif %}><a href="{{ sort_url('effective_vo2max') }}" title="Runalyze-style estimate from activity summary; trail running excluded; not measured VO2max">Eff. VO₂max</a></th><th title="Subjective perceived effort, 1–10">RPE</th><th title="Subjective post-workout feeling">Feeling</th><th>ID</th></tr></thead>
+      <tbody>
+      {% for row in rows %}
+        <tr><td>{{ row.start }}</td><td class="terrain-cell">{{ terrain_icon(row.terrain) }}</td><td class="activity-name">{{ row.name }}</td><td>{{ row.session_type }}</td><td class="activity-workout">{% if row.id.isdigit() %}<a class="workout-link" href="{{ url_for('inspect_workout', activity_id=row.id|int) }}" target="_blank" rel="noopener noreferrer" title="Inspect workout JSON">{{ row.workout }}</a>{% else %}{{ row.workout }}{% endif %}</td><td>{{ row.type }}</td><td>{{ row.distance }}</td><td>{{ row.duration }}</td><td>{{ row.elevation }}</td><td>{{ row.calories }}</td><td>{{ row.heart_rate }}</td><td title="{{ row.effective_vo2max_detail }}">{{ row.effective_vo2max }}{% if row.effective_vo2max_caution %} <span aria-label="Interpret with caution">*</span>{% endif %}</td><td title="{{ row.feedback_detail }}">{{ row.rpe }}</td><td title="{{ row.feedback_detail }}">{{ row.feel }}</td><td>{{ row.id }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty">{% if searched and not error %}No activities matched your filters.{% else %}Choose filters and search to load activities.{% endif %}</div>
+    {% endif %}
+  </div>
+
+  {% if rows %}<p class="muted">Eff. VO₂max: local Runalyze-style estimate (ml/kg/min), correction ×{{ vo2_factor }}, current running/default HRmax {{ vo2_hrmax if vo2_hrmax is not none else 'unavailable' }} bpm. * Interpret with caution; compare similar routes and workouts. Trail running is excluded (—). Hover over a value for details. Not Garmin VO₂max. RPE and Feeling are your Garmin self-evaluations; — means missing or unavailable. Ratings are loaded only for displayed activities.</p>{% endif %}
+  {% if searched and not error and total %}
+  <nav>
+    <span>{% if page > 1 %}<a href="{{ page_url(page - 1) }}">← Previous</a>{% endif %}</span>
+    <span class="page-select">
+      <label for="page_jump">Page</label>
+      <select id="page_jump" aria-label="Jump to page" onchange="window.location.assign(this.value)">
+        {% for number in range(1, total_pages + 1) %}
+          <option value="{{ page_url(number) }}"{% if number == page %} selected{% endif %}>{{ number }}</option>
+        {% endfor %}
+      </select>
+      <span>of {{ total_pages }} · {{ total }} activities</span>
+    </span>
+    <span>{% if has_next %}<a href="{{ page_url(page + 1) }}">Next →</a>{% endif %}</span>
+  </nav>
+  {% endif %}
+  {% endif %}
+</main>
+<aside id="killian-console" hidden aria-label="Killian agent activity console">
+  <button id="killian-console-toggle" type="button" aria-expanded="true" aria-controls="killian-console-body"><span>⌘ Killian · Agent activity <span id="killian-console-state"></span></span><span id="killian-console-arrow">▾</span></button>
+  <div id="killian-console-body" role="log" aria-label="Tool calls and decision summaries"></div>
+</aside>
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>

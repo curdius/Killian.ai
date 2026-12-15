@@ -7,10 +7,10 @@ from contextlib import nullcontext
 from datetime import date
 from unittest.mock import patch
 
-import model_settings as ms
-from react_agent import investigate, fit_observation, packed
-from killian_coach import KillianCoach
-from activity_tools import ActivityTools
+import killian.agent.model_settings as ms
+from killian.agent.react_agent import investigate, fit_observation, packed
+from killian.agent.killian_coach import KillianCoach
+from killian.tools.activity_tools import ActivityTools
 
 
 def exhaust(gen):

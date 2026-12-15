@@ -5,8 +5,8 @@ import unittest
 from contextlib import nullcontext
 from unittest.mock import patch
 from datetime import date
-import model_settings as ms
-from killian_coach import KillianCoach
+import killian.agent.model_settings as ms
+from killian.agent.killian_coach import KillianCoach
 
 
 class GenerationTests(unittest.TestCase):

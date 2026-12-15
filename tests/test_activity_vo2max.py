@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 import unittest
 from jinja2 import Environment
-from activity_vo2max import effective_vo2max, running_max_hr, display_estimate
+from killian.activities.activity_vo2max import effective_vo2max, running_max_hr, display_estimate
 
 BASE = dict(activityType={'typeKey': 'running'}, distance=8010, duration=2723,
             averageHR=124.44, elevationGain=20, elevationLoss=20)
@@ -61,7 +61,7 @@ class EffectiveVO2Tests(unittest.TestCase):
     def test_grid_global_sort_and_template(self):
         # Load pure existing sorting functions from the actual app without Flask,
         # Garmin authentication or other optional runtime dependencies.
-        tree = ast.parse(Path(__file__).with_name('app.py').read_text())
+        tree = ast.parse((Path(__file__).resolve().parents[1] / 'killian/web/routes.py').read_text())
         names = {'_number','_type_name','_activity_sort_value','_sort_activities'}
         nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
         namespace = {'math': math, 'Any': object, 'NUMERIC_SORT_FIELDS': {'distance':'distance','elevation':'elevationGain'}}
@@ -74,7 +74,7 @@ class EffectiveVO2Tests(unittest.TestCase):
         self.assertEqual([r['activityId'] for r in order[:20]],list(range(20)))
         self.assertEqual(order[-1]['activityId'],26)
         self.assertEqual(namespace['_sort_activities'](rows,'effective_vo2max','asc')[-1]['activityId'],26)
-        template = next(n.value.value for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='TEMPLATE' for t in n.targets))
+        template = (Path(__file__).resolve().parents[1] / 'killian/web/templates/index.html').read_text()
         Environment().parse(template)
         self.assertIn("sort_url('effective_vo2max')",template)
         self.assertIn('row.effective_vo2max_detail',template)

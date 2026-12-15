@@ -11,14 +11,14 @@ from typing import Any, Callable
 from hashlib import sha256
 from zoneinfo import ZoneInfo
 
-from recovery_narrator import briefing_facts, display_text
-from pubmed_tool import PubMedTool, TOPICS, curated_query
-from training_context import summarize, recovery_summary, activity_start
-from literature_tool import LiteratureTool, QUERIES
-from coaching_tool import CoachingTool
+from killian.recovery_narrator import briefing_facts, display_text
+from killian.tools.pubmed_tool import PubMedTool, TOPICS, curated_query
+from killian.context.training_context import summarize, recovery_summary, activity_start
+from killian.tools.literature_tool import LiteratureTool, QUERIES
+from killian.tools.coaching_tool import CoachingTool
 import re
-from model_settings import model_options, unload
-from react_agent import investigate, packed
+from killian.agent.model_settings import model_options, unload
+from killian.agent.react_agent import investigate, packed
 
 LOG = logging.getLogger(__name__)
 TZ = ZoneInfo('Europe/Zurich')

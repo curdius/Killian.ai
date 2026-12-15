@@ -10,10 +10,10 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from build_coaching import extract, split
-from coaching_tool import CoachingTool, COLLECTION
-from killian_coach import KillianCoach
-from literature_tool import LiteratureTool
+from scripts.build_coaching import extract, split
+from killian.tools.coaching_tool import CoachingTool, COLLECTION
+from killian.agent.killian_coach import KillianCoach
+from killian.tools.literature_tool import LiteratureTool
 
 SID='UA-123456789ABC'
 ARTICLE={'source_id':SID,'title':'Example coaching article','source':'coaching_pdf','filename':'example.pdf','publisher':'Uphill Athlete (user-supplied PDF collection)','passages':[{'page':1,'section':'Base training','text':'Maintain sustainable low intensity.', 'cosine_similarity':.8}]}
@@ -60,7 +60,7 @@ class CoachingTests(unittest.TestCase):
         names=[]
         library._client=types.SimpleNamespace(get_collection=lambda name,**kw:(names.append(name) or Collection()))
         library._model=types.SimpleNamespace(encode=lambda *a,**kw:types.SimpleNamespace(tolist=lambda:[[.1,.2]]))
-        with tempfile.TemporaryDirectory() as d,patch('coaching_tool.ROOT',Path(d)):
+        with tempfile.TemporaryDirectory() as d,patch('killian.tools.coaching_tool.ROOT',Path(d)):
             (Path(d)/'chroma').mkdir(); (Path(d)/'chroma'/'chroma.sqlite3').touch()
             tool=CoachingTool(library)
             self.assertTrue(tool.available())

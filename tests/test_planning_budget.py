@@ -1,6 +1,6 @@
 """Offline regression tests for ReAct's request-scoped generation budget."""
 import unittest
-from model_settings import CONTEXTS, OUTPUT_BUDGETS, model_options
+from killian.agent.model_settings import CONTEXTS, OUTPUT_BUDGETS, model_options
 
 
 class PlanningBudgetTests(unittest.TestCase):
