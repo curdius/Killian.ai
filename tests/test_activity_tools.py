@@ -135,6 +135,51 @@ class ActivityTests(unittest.TestCase):
         self.assertNotIn('private credential',str(result))
         self.assertEqual(result['workout_lookup']['unresolved'],4)
 
+    def test_garmin_empty_placeholder_is_no_linked_workout(self):
+        parse = self.ns['_workout_names']
+        placeholder = {'workoutName': '', 'manufacturer': '', 'sport': 'GENERIC', 'steps': []}
+        for payload in (None, [], [placeholder], [dict(placeholder, workoutName=None, steps=None)]):
+            with self.subTest(payload=payload):
+                self.assertEqual(parse(payload), '—')
+        self.assertEqual(parse([placeholder, {'workoutName': 'Uphill Z4'}]), 'Uphill Z4')
+        for payload in ([{'workoutName': None}], [dict(placeholder, steps=[{'intensity': 'ACTIVE'}])],
+                        [dict(placeholder, workoutId=42)], [dict(placeholder, manufacturer='GARMIN')],
+                        {'error': 'unexpected response'}):
+            with self.subTest(payload=payload):
+                with self.assertRaises(ValueError):
+                    parse(payload)
+
+    def test_placeholder_is_cached_and_ordinary_activity_remains_available(self):
+        from killian.agent.killian_coach import activity_record
+        from tests.test_activity_grid import render_grid, TableParser
+        placeholder = {'workoutName': '', 'manufacturer': '', 'sport': 'GENERIC', 'steps': []}
+        self.rows = [row(1, activityName='Easy run'), row(2, activityName='Lower body Strength'),
+                     row(3, activityName='Threshold')]
+        calls = []
+        def read_workout(i):
+            calls.append(i)
+            return [{'workoutName': 'Uphill Z4'}] if i == 3 else [placeholder]
+        client = types.SimpleNamespace(get_activity_workouts=read_workout)
+        self.ns['_open_activity_client'] = lambda _: nullcontext(client)
+        self.tool.resolve_workouts = lambda rows: self.ns['_resolve_activity_workouts'](rows, 'A')
+        # The same parser and cache are used by the activity grid and the agent.
+        self.ns['_add_activity_workouts'](client, 'A', self.rows)
+        self.assertEqual([a['_workout_display'] for a in self.rows], ['—', '—', 'Uphill Z4'])
+        parser = TableParser(); parser.feed(render_grid(self.rows))
+        self.assertEqual([r[4] for r in parser.rows[1:]], ['—', '—', 'Uphill Z4'])
+        result = self.tool.execute('search_activities', ARGS | {'workout_contains': 'z4'})
+        self.assertEqual(result['matching_count'], 1)
+        self.assertEqual(result['workout_lookup']['without_linked_workout'], 2)
+        self.assertTrue(result['workout_lookup']['complete'])
+        self.assertFalse(result['partial'])
+        result = self.tool.execute('search_activities', ARGS | {'activity_contains': 'lower body'})
+        self.assertEqual(result['matching_count'], 1)
+        self.assertIsNone(result['activities'][0]['workout'])
+        self.assertEqual(result['activities'][0]['workout_status'], 'no_linked_workout')
+        self.assertNotIn('workout', activity_record(self.rows[1]))
+        self.assertEqual(activity_record(self.rows[1])['workout_status'], 'no_linked_workout')
+        self.assertEqual(calls, [1, 2, 3])
+
     def test_activity_contains_uses_titles_without_workout_lookups(self):
         self.rows=[row(1,activityName='Strength: Lower Body',workoutName=None),
                    row(2,activityName='LOWER BODY session',workoutName=''),

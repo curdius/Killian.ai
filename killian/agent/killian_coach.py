@@ -41,11 +41,12 @@ def activity_record(item: dict[str, Any]) -> dict[str, Any]:
     sport = item.get('activityType')
     if isinstance(sport, dict):
         sport = sport.get('typeKey')
-    workout = item.get('workoutName') or item.get('_workout_display')
+    workout = item.get('_workout_display') or item.get('workoutName')
     return {k: v for k, v in {
         'start': _compact(item.get('startTimeLocal') or item.get('startTimeGMT'), 32),
         'sport': _compact(sport, 48), 'name': _compact(item.get('activityName')),
         'workout': _compact(workout) if workout not in (None, '', '—', 'Unavailable') else None,
+        'workout_status': {'—': 'no_linked_workout', 'Unavailable': 'lookup_unavailable'}.get(workout) if isinstance(workout, str) else None,
         'min': _numeric(item.get('duration'), 60, 1),
         'km': _numeric(item.get('distance'), 1000, 2),
         'D+_m': _numeric(item.get('elevationGain')),

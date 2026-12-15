@@ -88,7 +88,7 @@ class AthleteTests(unittest.TestCase):
     def test_panel_template(self):
         template = (Path(__file__).resolve().parents[1] / 'killian/web/templates/index.html').read_text()
         env=Environment(autoescape=True); env.parse(template)
-        panel=template[template.index('{% if athlete %}'):template.index('<nav class="view-tabs"')]
+        panel=template[template.index('{% if athlete %}'):template.index('      {% if not athlete %}')]
         macro=next(line.strip() for line in template.splitlines() if '{% macro metric(value,' in line)
         result=env.from_string(macro+panel).render(athlete=normalize(RAW, DAY)|{'fetched_at':'19:00'},athlete_refresh_url='/refresh')
         self.assertIn('69.50 kg',result)
