@@ -104,12 +104,52 @@
       contextInput.addEventListener("change", syncAvailability);
       syncAvailability();
     }
-    let lastMode = "assessment";
+    // Keep the latest completed interaction in this browser tab, not in the
+    // model's context. Account-specific session storage survives page navigation.
+    const dock = document.getElementById("killian-dock");
+    const dockBody = document.getElementById("killian-dock-body");
+    const dockScroll = document.getElementById("killian-dock-scroll");
+    const collapse = document.getElementById("killian-collapse");
+    const home = document.getElementById("killian-home");
+    const back = document.getElementById("killian-back");
+    const lastAnswer = document.getElementById("killian-last-answer");
+    const lastKey = `killian-last-interaction-v12-${dock.dataset.account}`;
+    let lastMode = "assessment", hasAnswer = false, view = "home";
+    function setCollapsed(value) {
+      dockBody.hidden = value;
+      dock.classList.toggle("is-collapsed", value);
+      collapse.textContent = value ? "+" : "−";
+      collapse.setAttribute("aria-expanded", String(!value));
+      collapse.setAttribute("aria-label", `${value ? "Expand" : "Collapse"} Killian`);
+    }
+    function showView(next) {
+      view = next;
+      setCollapsed(false);
+      home.hidden = next !== "home";
+      askPanel.hidden = next !== "ask";
+      panel.hidden = next !== "answer";
+      dock.dataset.view = next;
+      askToggle.setAttribute("aria-expanded", String(next === "ask"));
+      lastAnswer.hidden = !hasAnswer || next === "answer";
+      back.hidden = next === "home";
+      // Recovery assessment is contextual to Today, Ask is always available.
+      killianButton.hidden = dock.dataset.tab !== "today" || next !== "home";
+      dockScroll.scrollTop = 0;
+    }
+    collapse.addEventListener("click", () => setCollapsed(!dockBody.hidden));
+    back.addEventListener("click", () => showView("home"));
+    lastAnswer.addEventListener("click", () => showView("answer"));
     askToggle.addEventListener("click", () => {
-      askPanel.hidden = !askPanel.hidden;
-      askToggle.setAttribute("aria-expanded", String(!askPanel.hidden));
-      if (!askPanel.hidden) questionInput.focus();
+      showView("ask"); questionInput.focus();
     });
+    // Preserve the console's existing controls and keep the floating panel above it.
+    function positionDock() {
+      const height = consoleBox.hidden ? 0 : consoleBox.getBoundingClientRect().height;
+      dock.style.setProperty("--console-height", `${height}px`);
+    }
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(positionDock).observe(consoleBox);
+    window.addEventListener("resize", positionDock);
+    positionDock();
     document.getElementById("killian-prompt-reset").addEventListener("click", () => { promptInput.value = defaultPrompt; });
     let modelList = [];
     let preferences = {reasoning:"auto", num_ctx:16384, keep_alive:"2m", num_predict:0, agent_mode:"react", agent_rounds:3, agent_calls:6, agent_minutes:10};
@@ -149,11 +189,25 @@
         if (!modelList.length) settingsStatus.textContent = "No installed local tool-calling model found.";
       } catch (err) { settingsStatus.textContent = err.message; }
     }
-    settingsToggle.addEventListener("click", () => {
-      settingsPanel.hidden = !settingsPanel.hidden;
-      settingsToggle.setAttribute("aria-expanded", String(!settingsPanel.hidden));
-      if (!settingsPanel.hidden) loadModels();
-    });
+    const settingsDialog = document.getElementById("global-settings");
+    const settingsButtons = [...settingsDialog.querySelectorAll("[data-settings-section]")];
+    function selectSettings(name) {
+      for (const button of settingsButtons) button.setAttribute("aria-pressed", String(button.dataset.settingsSection === name));
+      for (const section of settingsDialog.querySelectorAll("[data-settings-content]")) section.hidden = section.dataset.settingsContent !== name;
+      if (name === "model") loadModels();
+    }
+    function openSettings(name = "model") {
+      if (!settingsDialog.open) settingsDialog.showModal();
+      settingsToggle.setAttribute("aria-expanded", "true");
+      selectSettings(name);
+    }
+    settingsToggle.addEventListener("click", () => openSettings());
+    for (const button of settingsButtons) button.addEventListener("click", () => selectSettings(button.dataset.settingsSection));
+    for (const id of ["settings-close", "settings-done"]) document.getElementById(id).addEventListener("click", () => settingsDialog.close());
+    settingsDialog.addEventListener("close", () => settingsToggle.setAttribute("aria-expanded", "false"));
+    const currentQuery = new URLSearchParams(location.search);
+    if (currentQuery.get("races_refresh") === "1") openSettings("race");
+    if (currentQuery.get("athlete_refresh") === "1") openSettings("athlete");
     document.getElementById("killian-settings-reload").addEventListener("click", loadModels);
     // Persist settings when changed, and capture the live controls again at
     // submission time. Selecting a model no longer requires an Apply click.
@@ -277,6 +331,45 @@
       }
     });
     window.addEventListener("pagehide", () => { if (audioUrl) URL.revokeObjectURL(audioUrl); });
+    function renderAnswer(result, mode) {
+        status.textContent = mode === "ask" ? "Ask Killian · Answer" : "Killian · Recovery & planned training";
+        renderSources(result.sources || []);
+        const count = result.activity_count === null ? "Activities unavailable" : `${result.activity_count} activities summarized · details on demand`;
+        const cal = result.calendar_count === null ? "Calendar unavailable" : `${result.calendar_count} Garmin scheduled events`;
+        const scope = result.personal_context === false ? "No personal Garmin context" : `${result.from_date} – ${result.date} · ${count} · ${cal}`;
+        const budget = result.settings?.num_predict ?? 0;
+        const budgetLabel = budget === -1 ? "uncapped generation" : budget === 0 ? "auto generation budget" : `${budget} generation tokens max`;
+        meta.textContent = `${result.model} · ${result.settings?.thinking ? "Thinking on" : "Direct"} · ${result.settings?.num_ctx || 16384} context · ${budgetLabel} · ${result.settings?.agent_mode === "react" ? `ReAct (max ${result.settings.agent_rounds} rounds / ${result.settings.agent_calls} calls)` : "Single-pass"} · ${scope} · ${result.cached ? "Cached" : "Generated"} ${result.generated_at}`;
+        warnings.textContent = (result.warnings || []).join(" ");
+        warnings.hidden = !warnings.textContent;
+        text.replaceChildren();
+        for (const line of result.text.split("\n")) {
+          const heading = /^(Recovery|Recent training|Planned training|Evidence|Evidence limitations)\s*:?$/i.test(line.trim());
+          const node = document.createElement(heading ? "strong" : "span");
+          node.textContent = line;
+          text.append(node, document.createTextNode("\n"));
+        }
+        analysisText = result.text;
+        speaker.hidden = !analysisText;
+      hasAnswer = true;
+    }
+    // Restore only the last answer, not a conversation or an old execution trace.
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(lastKey) || "null");
+      if (saved && typeof saved.result?.text === "string") {
+        lastMode = saved.mode;
+        renderAnswer(saved.result, saved.mode);
+        status.textContent += ` · ${saved.day} (last interaction)`;
+        if (saved.question) {
+          const previousQuestion = document.createElement("p");
+          previousQuestion.className = "killian-meta";
+          previousQuestion.textContent = `Question: ${saved.question}`;
+          text.prepend(previousQuestion);
+        }
+        refresh.hidden = true; // A restored result is not a request to re-run on a different date.
+        lastAnswer.hidden = false;
+      }
+    } catch (_) { /* Storage may be disabled. */ }
     // Both modes use the same NDJSON reader, source renderer and audio player.
     async function analyse(refreshContext, mode = "assessment") {
       if (pending || audioPending) return;
@@ -289,7 +382,9 @@
       lastMode = mode;
       pending = true;
       resetAudio();
-      panel.hidden = false;
+      hasAnswer = false;
+      showView("answer");
+      askToggle.disabled = back.disabled = lastAnswer.disabled = true;
       killianButton.disabled = refresh.disabled = askSubmit.disabled = true;
       killianButton.setAttribute("aria-busy", "true");
       spinner.hidden = false;
@@ -301,6 +396,7 @@
       consoleBody.replaceChildren(); consoleBox.hidden = false; consoleBody.hidden = false;
       consoleToggle.setAttribute("aria-expanded", "true"); consoleArrow.textContent = "▾";
       consoleState.textContent = "· Running";
+      positionDock();
       addTrace({stage:"start",message:"Starting local agent. Only generic research topics go to PubMed."});
       try {
         const response = await fetch(killianButton.dataset.url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload), cache:"no-store"});
@@ -339,26 +435,17 @@
           if (buffer.trim()) consume(buffer);
         } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
         if (!result) throw new Error("The stream ended before the analysis completed.");
-        status.textContent = mode === "ask" ? "Ask Killian · Answer" : "Killian · Recovery & planned training";
-        renderSources(result.sources || []);
-        consoleState.textContent = "· Complete";
-        const count = result.activity_count === null ? "Activities unavailable" : `${result.activity_count} activities summarized · details on demand`;
-        const cal = result.calendar_count === null ? "Calendar unavailable" : `${result.calendar_count} Garmin scheduled events`;
-        const scope = result.personal_context === false ? "No personal Garmin context" : `${result.from_date} – ${result.date} · ${count} · ${cal}`;
-        const budget = result.settings?.num_predict ?? 0;
-        const budgetLabel = budget === -1 ? "uncapped generation" : budget === 0 ? "auto generation budget" : `${budget} generation tokens max`;
-        meta.textContent = `${result.model} · ${result.settings?.thinking ? "Thinking on" : "Direct"} · ${result.settings?.num_ctx || 16384} context · ${budgetLabel} · ${result.settings?.agent_mode === "react" ? `ReAct (max ${result.settings.agent_rounds} rounds / ${result.settings.agent_calls} calls)` : "Single-pass"} · ${scope} · ${result.cached ? "Cached" : "Generated"} ${result.generated_at}`;
-        warnings.textContent = (result.warnings || []).join(" ");
-        warnings.hidden = !warnings.textContent;
-        text.replaceChildren();
-        for (const line of result.text.split("\n")) {
-          const heading = /^(Recovery|Recent training|Planned training|Evidence|Evidence limitations)\s*:?$/i.test(line.trim());
-          const node = document.createElement(heading ? "strong" : "span");
-          node.textContent = line;
-          text.append(node, document.createTextNode("\n"));
+        renderAnswer(result, mode);
+        if (mode === "ask") {
+          const previousQuestion = document.createElement("p");
+          previousQuestion.className = "killian-meta";
+          previousQuestion.textContent = `Question: ${payload.question}`;
+          text.prepend(previousQuestion);
         }
-        analysisText = result.text;
-        speaker.hidden = !analysisText;
+        consoleState.textContent = "· Complete";
+        try {
+          sessionStorage.setItem(lastKey, JSON.stringify({result, mode, question:mode === "ask" ? payload.question : "", day:dock.dataset.date}));
+        } catch (_) { /* The current answer remains visible if storage is unavailable. */ }
       } catch (error) {
         status.textContent = "Killian could not complete the analysis.";
         consoleState.textContent = "· Failed";
@@ -366,6 +453,7 @@
         text.textContent = error.message;
       } finally {
         pending = false;
+        askToggle.disabled = back.disabled = lastAnswer.disabled = false;
         spinner.hidden = true;
         killianButton.disabled = refresh.disabled = askSubmit.disabled = false;
         killianButton.removeAttribute("aria-busy");
@@ -443,7 +531,8 @@
     }
     function measureActivityGrid() {
       const overflow = activityGridScroll.scrollWidth > activityGridScroll.clientWidth + 1;
-      controls.hidden = top.hidden = !overflow;
+      controls.hidden = false;
+      top.hidden = !overflow;
       // The upper scrollbar's content width must account for any vertical
       // scrollbar in the actual grid, so both have the same travel distance.
       top.firstElementChild.style.width = `${activityGridScroll.scrollWidth - activityGridScroll.clientWidth + top.clientWidth}px`;
@@ -529,3 +618,97 @@
     });
   }
 
+
+  // Effective VO2max: data and regression are calculated by Python across the
+  // entire filtered search. SVG is just a local, dependency-free presentation.
+  const trendOpen = document.getElementById("vo2-trend-open");
+  if (trendOpen) {
+    const dialog = document.getElementById("vo2-trend-dialog");
+    const status = document.getElementById("vo2-trend-status");
+    const wrap = document.getElementById("vo2-chart-wrap");
+    const chart = document.getElementById("vo2-trend-chart");
+    const tip = document.getElementById("vo2-trend-tip");
+    const legend = document.getElementById("vo2-trend-legend");
+    let data = null, loading = false;
+    const dateNumber = date => Date.parse(`${date}T00:00:00Z`) / 86400000;
+    const dateLabel = day => new Date(day * 86400000).toLocaleDateString(undefined, {day:"numeric", month:"short", year:"2-digit", timeZone:"UTC"});
+    const svgNode = (tag, attrs = {}, text = "") => {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+      if (text) node.textContent = text;
+      return node;
+    };
+    function drawTrend() {
+      if (!data?.points?.length || !dialog.open) return;
+      tip.hidden = true;
+      chart.replaceChildren();
+      const width = Math.max(260, wrap.clientWidth), height = Math.max(260, Math.min(430, window.innerHeight * .48));
+      chart.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      const left = 48, right = width - 17, top = 18, bottom = height - 52;
+      const values = [...data.points, ...data.trend].map(p => p.value);
+      let minY = values.reduce((a,b) => Math.min(a,b),Infinity), maxY = values.reduce((a,b) => Math.max(a,b),-Infinity);
+      const padding = Math.max(1, (maxY - minY) * .08);
+      minY = Math.floor(minY - padding); maxY = Math.ceil(maxY + padding);
+      let minX = dateNumber(data.points[0].date), maxX = dateNumber(data.points.at(-1).date);
+      if (minX === maxX) { minX -= 1; maxX += 1; }
+      const x = p => left + (dateNumber(p.date) - minX) / (maxX - minX) * (right - left);
+      const y = p => bottom - (p.value - minY) / (maxY - minY) * (bottom - top);
+      for (let i = 0; i <= 5; i++) {
+        const value = minY + (maxY - minY) * i / 5, pos = y({value});
+        chart.append(svgNode("line", {x1:left, y1:pos, x2:right, y2:pos, class:"grid"}),
+                     svgNode("text", {x:left-8, y:pos+4, "text-anchor":"end"}, value.toFixed(1)));
+      }
+      const ticks = Math.max(1, Math.min(6, Math.floor((right-left)/105), Math.floor(maxX-minX)));
+      for (let i = 0; i <= ticks; i++) {
+        const day = Math.round(minX + (maxX-minX)*i/ticks), pos = left+(day-minX)/(maxX-minX)*(right-left);
+        chart.append(svgNode("line", {x1:pos,y1:bottom,x2:pos,y2:bottom+5,class:"grid"}),
+                     svgNode("text", {x:pos,y:bottom+21,"text-anchor":i===0?"start":i===ticks?"end":"middle"}, dateLabel(day)));
+      }
+      const coordinates = points => points.map(p => `${x(p)},${y(p)}`).join(" ");
+      chart.append(svgNode("polyline", {points:coordinates(data.points),class:"activity-line"}));
+      if (data.trend.length === 2) chart.append(svgNode("polyline", {points:coordinates(data.trend),class:"trend-line"}));
+      // Every activity point can be inspected by pointer, keyboard or touch.
+      function showTip(point, node) {
+        tip.textContent = `${point.date}\n${point.value.toFixed(2)} ml/kg/min\n${point.name}`;
+        tip.hidden = false;
+        const bounds = wrap.getBoundingClientRect(), anchor = node.getBoundingClientRect();
+        const px = anchor.left + anchor.width / 2 - bounds.left, py = anchor.top - bounds.top;
+        tip.style.left = `${Math.max(0, Math.min(px - tip.offsetWidth/2, wrap.clientWidth - tip.offsetWidth))}px`;
+        tip.style.top = `${py > tip.offsetHeight + 8 ? py-tip.offsetHeight-8 : py+12}px`;
+      }
+      for (const point of data.points) {
+        const label = `${point.date}, ${point.value.toFixed(2)} ml/kg/min, ${point.name}`;
+        const dot = svgNode("circle", {cx:x(point),cy:y(point),r:data.points.length>250?3:4.5,class:"activity-point",tabindex:"0", "aria-label":label});
+        dot.append(svgNode("title", {}, label));
+        dot.addEventListener("pointerenter", () => showTip(point,dot));
+        dot.addEventListener("pointerleave", () => {tip.hidden=true;});
+        dot.addEventListener("focus", () => showTip(point,dot));
+        dot.addEventListener("blur", () => {tip.hidden=true;});
+        dot.addEventListener("click", () => showTip(point,dot));
+        chart.append(dot);
+      }
+    }
+    trendOpen.addEventListener("click", async () => {
+      if (!dialog.open) dialog.showModal();
+      if (data) { drawTrend(); return; }
+      if (loading) return;
+      loading = true;
+      status.textContent = "Calculating Effective VO₂max for the complete search…";
+      wrap.hidden = legend.hidden = true;
+      try {
+        const response = await fetch(trendOpen.dataset.url, {cache:"no-store"});
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Trend unavailable.");
+        data = result;
+        const count = data.points.length;
+        status.textContent = count ? `${count} plotted / ${data.matching_count} matching activities · ${data.missing_estimate} without an eligible estimate · ${data.missing_date} missing date${data.trend.length ? "" : " · Not enough distinct dates for a trend."}` : "No eligible dated Effective VO₂max estimates in these results. Trail activities are excluded; check the running HRmax and activity filters.";
+        wrap.hidden = legend.hidden = !count;
+        document.getElementById("vo2-linear-legend").hidden = !data.trend.length;
+        drawTrend();
+      } catch (error) { status.textContent = error.message; }
+      finally { loading = false; }
+    });
+    document.getElementById("vo2-trend-close").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => {tip.hidden=true;});
+    window.addEventListener("resize", drawTrend);
+  }

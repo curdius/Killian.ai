@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Garmin Activity Search</title>
+  <title>Killian.ai</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
 </head>
 <body>
@@ -26,10 +26,22 @@
     —
   {% endif %}
 {%- endmacro %}
+<header class="appbar">
+  <div class="appbar-inner">
+    <div class="app-brand"><strong>Killian.ai</strong><small>Local training assistant</small></div>
+    <nav class="view-tabs" aria-label="Training views">
+      <a href="{{ today_tab_url }}"{% if tab == 'today' %} aria-current="page"{% endif %}>Today</a>
+      <a href="{{ activities_tab_url }}"{% if tab == 'activities' %} aria-current="page"{% endif %}>Activity Exploration</a>
+      <a href="{{ training_tab_url }}"{% if tab == 'training' %} aria-current="page"{% endif %}>Histogram</a>
+      <a href="{{ calendar_tab_url }}"{% if tab == 'calendar' %} aria-current="page"{% endif %}>Weekly Calendar</a>
+    </nav>
+    <button type="button" id="killian-settings-toggle" class="shell-button" aria-controls="global-settings" aria-expanded="false">⚙ Settings</button>
+  </div>
+</header>
 <main>
-  <h1>Garmin Activity Search</h1>
-  <p class="muted">Account: {{ account }} · Your browser talks only to this local Flask process. Search results and workout names are cached in memory only.</p>
-
+  <p class="muted account-label">Account: {{ account }} · Local Flask application</p>
+  {% if tab == 'today' %}
+  {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
   {% if health %}
   <section class="health-panel" aria-label="Daily recovery dashboard">
     <div class="health-head">
@@ -40,11 +52,7 @@
         <button type="button" id="recovery-speaker" class="recovery-speaker" aria-label="Listen to recovery briefing" title="Listen to AI recovery briefing" data-url="{{ url_for('recovery_audio', day=health.date) }}">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
         </button>
-        <button type="button" class="killian-button" id="killian-button" title="Ask Killian about recovery and planned training" data-url="{{ url_for('killian_analysis', day=health.date) }}">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2Z"/><path d="M20 2v5M17.5 4.5h5M4 17v5M1.5 19.5h5"/></svg> Killian
-        </button>
-        <button type="button" id="killian-ask-toggle" class="killian-button" aria-controls="killian-ask" aria-expanded="false">Ask Killian</button>
-        <button type="button" id="killian-settings-toggle" class="killian-button" aria-controls="killian-settings" aria-expanded="false" title="Killian settings">⚙ Settings</button>
+
       </div>
       <div class="health-meta">Snapshot {{ health.fetched_at }} · cached for today {% if health_today_url %}<a href="{{ health_today_url }}">Today</a>{% endif %}<a href="{{ health_refresh_url }}">Refresh health</a></div>
     </div>
@@ -57,61 +65,6 @@
         <audio id="recovery-player" controls preload="none" aria-label="Recovery briefing audio"></audio>
         <p id="recovery-transcript" class="recovery-transcript"></p>
       </div>
-    </div>
-    <!-- Settings are browser preferences, not a server-side athlete profile. -->
-    <section id="killian-settings" class="killian-settings" data-models-url="{{ url_for('killian_models') }}" hidden>
-      <strong>Killian settings</strong>
-      <p id="killian-settings-status" role="status" class="killian-meta"></p>
-      <div class="killian-settings-grid">
-        <label>Language model<select id="killian-model"></select></label>
-        <label>Reasoning mode<select id="killian-reasoning"><option value="auto">Auto</option><option value="off">Off</option><option value="on">On</option></select></label>
-        <label>Context window<select id="killian-context"><option value="8192">8K</option><option value="16384">16K</option><option value="32768">32K</option></select></label>
-        <label>Generation token budget<select id="killian-output"><option value="0">Auto (model profile)</option><option value="1024">1,024</option><option value="2048">2,048</option><option value="4096">4,096</option><option value="8192">8,192</option><option value="16384">16,384</option><option value="-1">No explicit cap</option></select></label>
-        <label>Agent execution<select id="killian-agent-mode"><option value="react">ReAct · investigate</option><option value="single">Single-pass · plan once</option></select></label>
-        <label>Investigation rounds<select id="killian-agent-rounds"><option value="1">1</option><option value="2">2</option><option value="3" selected>3 (default)</option><option value="5">5</option></select></label>
-        <label>Total tool attempts<select id="killian-agent-calls"><option value="2">2</option><option value="4">4</option><option value="6" selected>6 (default)</option><option value="10">10</option></select></label>
-        <label>Investigation time budget<select id="killian-agent-minutes"><option value="5">5 minutes</option><option value="10" selected>10 minutes (default)</option><option value="20">20 minutes</option></select></label>
-        <label>Keep model in memory<select id="killian-keep"><option value="0">Unload immediately</option><option value="2m">2 minutes (default)</option><option value="5m">5 minutes</option><option value="15m">15 minutes</option><option value="-1">Until unloaded</option></select></label>
-      </div>
-      <div class="killian-actions"><button class="killian-button" type="button" id="killian-settings-reload">Refresh models</button></div>
-      <p class="killian-meta">Changes apply automatically to the next question or analysis. Recovery narration uses its own model. Larger contexts and thinking budgets may use more memory. The generation budget applies to ReAct planning, the answer and citation repair; single-pass planning uses a separate limit. Reasoning may use some of that budget. No explicit cap still has context and runtime constraints. ReAct limits are shared across all investigation rounds; the time budget is checked between actions, excludes final synthesis and cannot interrupt an in-flight call. Single-pass ignores these investigation limits.</p>
-    </section>
-    <!-- One-shot question editor. No question history is sent or saved. -->
-    <section id="killian-ask" class="killian-ask" hidden>
-      <strong>Ask Killian</strong>
-      <p class="killian-meta">One question at a time. Uses the selected recovery date and current model settings. No chat history.</p>
-      <label for="killian-question">Question</label>
-      <textarea id="killian-question" rows="3" maxlength="3000" placeholder="How should I adjust my training for the next week given my recent load and race goals?"></textarea>
-      <details>
-        <summary>System prompt (editable)</summary>
-        <label for="killian-system-prompt">Instructions for this question</label>
-        <textarea id="killian-system-prompt" rows="7" maxlength="6000">{{ ask_system }}</textarea>
-        <button class="killian-button" type="button" id="killian-prompt-reset">Reset default prompt</button>
-        <p class="killian-meta">Changes affect Ask Killian only. Data safety and citation rules remain in place.</p>
-      </details>
-      <div class="ask-options">
-        <label><input type="checkbox" id="killian-ask-context" checked> Include Garmin context, goals and training calendar tool</label>
-        <label><input type="checkbox" id="killian-ask-research" checked> Use scientific literature and PubMed tools</label>
-        <label><input type="checkbox" id="killian-ask-coaching" checked> Use local coaching knowledge (Uphill Athlete PDFs)</label>
-        {% if account == "MAIN_USER" %}<label><input type="checkbox" id="killian-ask-availability"> Allow Google calendar busy slots (no appointment details; requires personal context)</label>{% endif %}
-      </div>
-      <div class="killian-actions"><button class="killian-button" type="button" id="killian-ask-submit">Ask</button></div>
-    </section>
-    <div id="killian-panel" class="killian-panel" hidden>
-      <div class="killian-status" role="status" aria-live="polite"><span class="recovery-spinner" id="killian-spinner" hidden aria-hidden="true"></span><strong id="killian-status"></strong></div>
-      <div id="killian-meta" class="killian-meta"></div>
-      <div id="killian-warnings" class="killian-warnings" hidden></div>
-      <div id="killian-text" class="killian-text" aria-live="polite"></div>
-      <div id="killian-sources" hidden></div>
-      <div class="killian-meta">AI interpretation, not medical advice. Calendar access is read-only. Google busy slots are optional; free time is not confirmed.</div>
-      <div class="killian-actions">
-        <button type="button" id="killian-refresh" class="killian-button" hidden>Refresh analysis</button>
-        <button type="button" id="killian-speaker" class="killian-button" hidden aria-label="Listen to Killian analysis" title="Listen to Killian analysis" data-url="{{ url_for('killian_audio', day=health.date) }}">
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg> Listen
-        </button>
-        <div class="killian-audio-status" role="status" aria-live="polite"><span class="recovery-spinner" id="killian-audio-spinner" hidden aria-hidden="true"></span><span id="killian-audio-status"></span></div>
-      </div>
-      <audio id="killian-player" controls preload="none" hidden aria-label="Killian analysis audio"></audio>
     </div>
     <div class="health-grid">
       <div class="health-card">
@@ -160,59 +113,8 @@
   </section>
   {% endif %}
 
-  {% if races %}
-  {% macro metric(value, suffix='', decimals=0) %}{% if value is not none %}{{ ('%.*f'|format(decimals,value)) }}{{ suffix }}{% else %}—{% endif %}{% endmacro %}
-  <section class="race-panels" aria-label="Race history and objectives">
-    <div class="race-toolbar"><span>Race history &amp; local goals · {{ races.as_of }} {{ races.fetched_at }} · cached for the day</span><a href="{{ races_refresh_url }}">Refresh races</a></div>
-    <details class="race-panel">
-      <summary>Past races · {% if races.past is none %}Unavailable{% else %}{{ races.past|length }}{% endif %} · Last 5 years</summary>
-      <p class="race-small">{{ races.first }} to {{ races.as_of }} · Garmin activities classified as Race. Pace uses recorded duration, not elapsed time.</p>
-      {% if races.past_error %}<p>{{ races.past_error }}</p>
-      {% elif not races.past %}<p>No race-tagged activities returned.</p>
-      {% else %}<div class="race-scroll"><table><thead><tr><th>Date</th><th>Race</th><th>Sport</th><th>Distance</th><th>D+</th><th>D−</th><th>Duration</th><th>Elapsed</th><th>Avg pace</th><th>Avg HR</th><th>Notes</th></tr></thead><tbody>
-      {% for r in races.past %}<tr><td>{{ r.date }}</td><td>{{ r.name }}</td><td>{{ r.sport or '—' }}</td><td>{{ metric(r.km,' km',2) }}</td><td>{{ metric(r.gain_m,' m') }}</td><td>{{ metric(r.loss_m,' m') }}</td><td>{{ race_duration(r.duration_s) }}</td><td>{{ race_duration(r.elapsed_s) }}</td><td>{{ race_pace(r.pace_s_km) }}</td><td>{{ metric(r.avg_hr,' bpm') }}</td><td class="race-notes">{{ r.notes or '—' }}</td></tr>{% endfor %}
-      </tbody></table></div>{% endif %}
-    </details>
-    <details class="race-panel">
-      <summary>Next races · {% if races.next is none %}Unavailable{% else %}{{ races.next|length }}{% endif %}</summary>
-      <p class="race-small">Source: {{ races.goals_file }} · Edit the file and click Refresh races. Example goals are displayed but excluded from Killian’s analysis until you remove the example flag or set it to false.</p>
-      {% if races.next_error %}<p>{{ races.next_error }}</p>
-      {% elif not races.next %}<p>No upcoming goals configured.</p>
-      {% else %}<div class="race-scroll"><table><thead><tr><th>Date</th><th>Race</th><th>Sport</th><th>Days away</th><th>Distance</th><th>D+</th><th>D+ / km</th><th>Priority</th><th>Notes</th></tr></thead><tbody>
-      {% for r in races.next %}<tr><td>{{ r.date }}</td><td>{{ r.name }}{% if r.example %} <small>(example)</small>{% endif %}</td><td>{{ r.sport or '—' }}</td><td>{{ r.days_until }}</td><td>{{ metric(r.km,' km',2) }}</td><td>{{ metric(r.gain_m,' m') }}</td><td>{{ metric(r.vertical_m_per_km,' m',1) }}</td><td>{{ r.priority or '—' }}</td><td class="race-notes">{{ r.notes or '—' }}</td></tr>{% endfor %}
-      </tbody></table></div>{% endif %}
-    </details>
-  </section>
-  {% endif %}
-
-  {% if athlete %}
-  <section class="race-panels" aria-label="Athlete data">
-    <div class="race-toolbar"><span>Athlete profile · {{ athlete.as_of }} {{ athlete.fetched_at }} · cached for the day</span><a href="{{ athlete_refresh_url }}">Refresh athlete data</a></div>
-    <details class="race-panel">
-      <summary>Athlete data · Garmin profile &amp; sport-specific HR zones</summary>
-      <p class="race-small">Current settings, not historical. Missing values are unavailable from Garmin; no threshold HR is included. Running VO₂ max only.</p>
-      {% if athlete.unavailable_requests %}<p class="race-small">Unavailable: {{ athlete.unavailable_requests|join(', ') }}</p>{% endif %}
-      {% set body = athlete.body_composition or {} %}{% set vo2 = athlete.running_vo2max or {} %}
-      <div class="race-scroll"><table><tbody>
-        {% for label, value in [('Age', metric(athlete.chronological_age_years,' years',1)), ('Fitness age',metric(athlete.fitness_age_years,' years',1)), ('Height',metric(athlete.height_cm,' cm',1)), ('Weight',metric(body.get('weight_kg'),' kg',2)), ('Body fat',metric(body.get('body_fat_pct'),' %',1)), ('BMI',metric(body.get('bmi'),'',1)), ('Weight date',body.get('measured_on') or '—'), ('Running VO₂ max',metric(vo2.get('value_ml_kg_min'),' ml/kg/min',1)), ('VO₂ max date',vo2.get('measured_on') or '—'), ('Available training days',athlete.available_training_days|join(', ') if athlete.available_training_days else '—'), ('Preferred long training days',athlete.preferred_long_training_days|join(', ') if athlete.preferred_long_training_days else '—')] %}
-        <tr><th>{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}
-      </tbody></table></div>
-      <p class="race-small">HR ranges in bpm. DEFAULT applies when there is no sport-specific configuration. Values are current, not historic.</p>
-      {% if athlete.sport_hr_zones %}<div class="race-scroll"><table><thead><tr><th>Sport</th><th>Method</th><th>Max HR</th><th>Resting HR used</th><th>Auto RHR</th>{% for n in range(1,6) %}<th>Z{{ n }}</th>{% endfor %}</tr></thead><tbody>
-        {% for z in athlete.sport_hr_zones %}<tr><td>{{ z.sport }}</td><td>{{ z.get('calculation_method') or '—' }}</td><td>{{ metric(z.get('max_hr_bpm'),' bpm') }}</td><td>{{ metric(z.get('resting_hr_used_bpm'),' bpm') }}</td><td>{{ z.get('resting_hr_auto_update') if z.get('resting_hr_auto_update') is not none else '—' }}</td>
-        {% for n in range(1,6) %}{% set key = 'Z' ~ n %}{% set bounds = z.get('zone_ranges_bpm',{}).get(key) %}{% set floor = z.zone_floors_bpm.get(key) %}<td>{% if bounds %}{{ bounds[0] }}–{{ bounds[1] if bounds[1] is not none else '?' }}{% elif floor is not none %}floor {{ floor }}{% else %}—{% endif %}</td>{% endfor %}</tr>{% endfor %}
-      </tbody></table></div>{% else %}<p>HR zones unavailable.</p>{% endif %}
-    </details>
-  </section>
-  {% endif %}
-
-  <nav class="view-tabs" aria-label="Training views">
-    <a href="{{ activities_tab_url }}"{% if tab == 'activities' %} aria-current="page"{% endif %}>Activity exploration</a>
-    <a href="{{ training_tab_url }}"{% if tab == 'training' %} aria-current="page"{% endif %}>Training histogram per week</a>
-    <a href="{{ calendar_tab_url }}"{% if tab == 'calendar' %} aria-current="page"{% endif %}>Weekly calendar</a>
-  </nav>
-
-  {% if tab == 'calendar' %}
+  {% if not health and not error %}<div class="notice">Recovery data is unavailable. Try again after syncing Garmin.</div>{% endif %}
+  {% elif tab == 'calendar' %}
   <section class="calendar-panel" aria-label="Weekly calendar">
     <div class="calendar-toolbar">
       <a class="calendar-nav" href="{{ calendar_previous_url }}" aria-label="Previous week">←</a>
@@ -410,7 +312,7 @@ Total aerobic: {{ w.duration_label }}{% if w.aerobic.missing_duration %}†{% en
   {% if rows %}
   <div id="activity-grid-controls" class="activity-grid-controls" hidden>
     <button id="activity-grid-left" type="button" aria-label="Scroll activity columns left" aria-controls="activity-grid-scroll">← Left</button>
-    <span class="muted" style="margin:0">Scroll sideways to view all columns</span>
+    <button type="button" class="shell-button" id="vo2-trend-open" data-url="{{ vo2_trend_url }}">VO₂max trend</button>
     <button id="activity-grid-right" type="button" aria-label="Scroll activity columns right" aria-controls="activity-grid-scroll">Right →</button>
   </div>
   <div id="activity-grid-top" class="activity-grid-top" tabindex="0" role="region" aria-label="Horizontal activity grid scrollbar" hidden><div></div></div>
@@ -432,7 +334,7 @@ Total aerobic: {{ w.duration_label }}{% if w.aerobic.missing_duration %}†{% en
 
   {% if rows %}<p class="muted">Eff. VO₂max: local Runalyze-style estimate (ml/kg/min), correction ×{{ vo2_factor }}, current running/default HRmax {{ vo2_hrmax if vo2_hrmax is not none else 'unavailable' }} bpm. * Interpret with caution; compare similar routes and workouts. Trail running is excluded (—). Hover over a value for details. Not Garmin VO₂max. RPE and Feeling are your Garmin self-evaluations; — means missing or unavailable. Ratings are loaded only for displayed activities.</p>{% endif %}
   {% if searched and not error and total %}
-  <nav>
+  <nav class="activity-pagination">
     <span>{% if page > 1 %}<a href="{{ page_url(page - 1) }}">← Previous</a>{% endif %}</span>
     <span class="page-select">
       <label for="page_jump">Page</label>
@@ -448,6 +350,162 @@ Total aerobic: {{ w.duration_label }}{% if w.aerobic.missing_duration %}†{% en
   {% endif %}
   {% endif %}
 </main>
+<!-- Floating assistant: one-shot requests and the existing result renderer. -->
+<aside id="killian-dock" data-account="{{ account }}" data-tab="{{ tab }}" data-date="{{ health_date }}" class="{% if tab != 'today' %}is-collapsed{% endif %}" aria-label="Killian assistant">
+  <div class="dock-header">
+    <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m12 2 2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2Z"/><path d="M20 2v5M17.5 4.5h5M4 17v5M1.5 19.5h5"/></svg>
+    <div class="dock-title"><strong>Killian</strong><small>Your local training assistant</small></div>
+    <button type="button" id="killian-collapse" class="shell-button" aria-controls="killian-dock-body" aria-expanded="{{ 'true' if tab == 'today' else 'false' }}" aria-label="{{ 'Collapse' if tab == 'today' else 'Expand' }} Killian">{{ '−' if tab == 'today' else '+' }}</button>
+  </div>
+  <div id="killian-dock-body"{% if tab != 'today' %} hidden{% endif %}>
+    <div class="dock-scroll" id="killian-dock-scroll">
+      <div id="killian-home">
+        <h3>{{ "How’s your recovery today?" if tab == 'today' else 'What would you like to investigate?' }}</h3>
+        <p class="muted">{{ 'Review recovery, recent training and planned workouts.' if tab == 'today' else 'Ask about training, recovery or goals from any screen.' }}</p>
+      </div>
+    <!-- One-shot question editor. No question history is sent or saved. -->
+    <section id="killian-ask" class="killian-ask" hidden>
+      <strong>Ask Killian</strong>
+      <p class="killian-meta">One question at a time. Uses the selected recovery date and current model settings. No chat history.</p>
+      <label for="killian-question">Question</label>
+      <textarea id="killian-question" rows="3" maxlength="3000" placeholder="How should I adjust my training for the next week given my recent load and race goals?"></textarea>
+      <details>
+        <summary>System prompt (editable)</summary>
+        <label for="killian-system-prompt">Instructions for this question</label>
+        <textarea id="killian-system-prompt" rows="7" maxlength="6000">{{ ask_system }}</textarea>
+        <button class="killian-button" type="button" id="killian-prompt-reset">Reset default prompt</button>
+        <p class="killian-meta">Changes affect Ask Killian only. Data safety and citation rules remain in place.</p>
+      </details>
+      <div class="ask-options">
+        <label><input type="checkbox" id="killian-ask-context" checked> Include Garmin context, goals and training calendar tool</label>
+        <label><input type="checkbox" id="killian-ask-research" checked> Use scientific literature and PubMed tools</label>
+        <label><input type="checkbox" id="killian-ask-coaching" checked> Use local coaching knowledge (Uphill Athlete PDFs)</label>
+        {% if account == "MAIN_USER" %}<label><input type="checkbox" id="killian-ask-availability"> Allow Google calendar busy slots (no appointment details; requires personal context)</label>{% endif %}
+      </div>
+      <div class="killian-actions"><button class="killian-button" type="button" id="killian-ask-submit">Ask</button></div>
+    </section>
+    <div id="killian-panel" class="killian-panel" hidden>
+      <div class="killian-status" role="status" aria-live="polite"><span class="recovery-spinner" id="killian-spinner" hidden aria-hidden="true"></span><strong id="killian-status"></strong></div>
+      <div id="killian-meta" class="killian-meta"></div>
+      <div id="killian-warnings" class="killian-warnings" hidden></div>
+      <div id="killian-text" class="killian-text" aria-live="polite"></div>
+      <div id="killian-sources" hidden></div>
+      <div class="killian-meta">AI interpretation, not medical advice. Calendar access is read-only. Google busy slots are optional; free time is not confirmed.</div>
+      <div class="killian-actions">
+        <button type="button" id="killian-refresh" class="killian-button" hidden>Refresh analysis</button>
+        <button type="button" id="killian-speaker" class="killian-button" hidden aria-label="Listen to Killian analysis" title="Listen to Killian analysis" data-url="{{ url_for('killian_audio', day=health_date) }}">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg> Listen
+        </button>
+        <div class="killian-audio-status" role="status" aria-live="polite"><span class="recovery-spinner" id="killian-audio-spinner" hidden aria-hidden="true"></span><span id="killian-audio-status"></span></div>
+      </div>
+      <audio id="killian-player" controls preload="none" hidden aria-label="Killian analysis audio"></audio>
+    </div>
+    </div>
+    <div class="dock-actions">
+        <button type="button" class="killian-button" id="killian-button"{% if tab != 'today' %} hidden{% endif %} title="Ask Killian about recovery and planned training" data-url="{{ url_for('killian_analysis', day=health_date) }}">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2L12 2Z"/><path d="M20 2v5M17.5 4.5h5M4 17v5M1.5 19.5h5"/></svg> Analyse my recovery
+        </button>
+      <button type="button" id="killian-ask-toggle" class="killian-button" aria-controls="killian-ask" aria-expanded="false">Ask Killian</button>
+      <button type="button" id="killian-last-answer" class="killian-button" hidden>Last answer</button>
+      <button type="button" id="killian-back" class="shell-button" hidden>Back to actions</button>
+    </div>
+    <div class="dock-footer">Local model · Selected day {{ health_date }}</div>
+  </div>
+</aside>
+<dialog id="global-settings" class="shell-dialog" aria-labelledby="settings-heading">
+  <div class="dialog-head"><div><h2 id="settings-heading">Settings</h2><p class="muted">Model preferences, athlete profile and race objectives.</p></div><button type="button" id="settings-close" class="shell-button" aria-label="Close settings">✕</button></div>
+  <div class="settings-layout">
+    <div class="settings-nav" aria-label="Settings sections">
+      <button type="button" data-settings-section="model" aria-pressed="true">Killian settings</button>
+      <button type="button" data-settings-section="race" aria-pressed="false">Race history &amp; goals</button>
+      <button type="button" data-settings-section="athlete" aria-pressed="false">Athlete data</button>
+    </div>
+    <div class="settings-content">
+      <div data-settings-content="model">
+    <!-- Settings are browser preferences, not a server-side athlete profile. -->
+    <section id="killian-settings" class="killian-settings" data-models-url="{{ url_for('killian_models') }}">
+      <strong>Killian settings</strong>
+      <p id="killian-settings-status" role="status" class="killian-meta"></p>
+      <div class="killian-settings-grid">
+        <label>Language model<select id="killian-model"></select></label>
+        <label>Reasoning mode<select id="killian-reasoning"><option value="auto">Auto</option><option value="off">Off</option><option value="on">On</option></select></label>
+        <label>Context window<select id="killian-context"><option value="8192">8K</option><option value="16384">16K</option><option value="32768">32K</option></select></label>
+        <label>Generation token budget<select id="killian-output"><option value="0">Auto (model profile)</option><option value="1024">1,024</option><option value="2048">2,048</option><option value="4096">4,096</option><option value="8192">8,192</option><option value="16384">16,384</option><option value="-1">No explicit cap</option></select></label>
+        <label>Agent execution<select id="killian-agent-mode"><option value="react">ReAct · investigate</option><option value="single">Single-pass · plan once</option></select></label>
+        <label>Investigation rounds<select id="killian-agent-rounds"><option value="1">1</option><option value="2">2</option><option value="3" selected>3 (default)</option><option value="5">5</option></select></label>
+        <label>Total tool attempts<select id="killian-agent-calls"><option value="2">2</option><option value="4">4</option><option value="6" selected>6 (default)</option><option value="10">10</option></select></label>
+        <label>Investigation time budget<select id="killian-agent-minutes"><option value="5">5 minutes</option><option value="10" selected>10 minutes (default)</option><option value="20">20 minutes</option></select></label>
+        <label>Keep model in memory<select id="killian-keep"><option value="0">Unload immediately</option><option value="2m">2 minutes (default)</option><option value="5m">5 minutes</option><option value="15m">15 minutes</option><option value="-1">Until unloaded</option></select></label>
+      </div>
+      <div class="killian-actions"><button class="killian-button" type="button" id="killian-settings-reload">Refresh models</button></div>
+      <p class="killian-meta">Changes apply automatically to the next question or analysis. Recovery narration uses its own model. Larger contexts and thinking budgets may use more memory. The generation budget applies to ReAct planning, the answer and citation repair; single-pass planning uses a separate limit. Reasoning may use some of that budget. No explicit cap still has context and runtime constraints. ReAct limits are shared across all investigation rounds; the time budget is checked between actions, excludes final synthesis and cannot interrupt an in-flight call. Single-pass ignores these investigation limits.</p>
+    </section>
+      </div>
+  {% macro metric(value, suffix='', decimals=0) %}{% if value is not none %}{{ ('%.*f'|format(decimals,value)) }}{{ suffix }}{% else %}—{% endif %}{% endmacro %}
+      <div data-settings-content="race" hidden>
+  {% if races %}
+
+  <section class="race-panels" aria-label="Race history and objectives">
+    <div class="race-toolbar"><span>Race history &amp; local goals · {{ races.as_of }} {{ races.fetched_at }} · cached for the day</span><a href="{{ races_refresh_url }}">Refresh races</a></div>
+    <details class="race-panel">
+      <summary>Past races · {% if races.past is none %}Unavailable{% else %}{{ races.past|length }}{% endif %} · Last 5 years</summary>
+      <p class="race-small">{{ races.first }} to {{ races.as_of }} · Garmin activities classified as Race. Pace uses recorded duration, not elapsed time.</p>
+      {% if races.past_error %}<p>{{ races.past_error }}</p>
+      {% elif not races.past %}<p>No race-tagged activities returned.</p>
+      {% else %}<div class="race-scroll"><table><thead><tr><th>Date</th><th>Race</th><th>Sport</th><th>Distance</th><th>D+</th><th>D−</th><th>Duration</th><th>Elapsed</th><th>Avg pace</th><th>Avg HR</th><th>Notes</th></tr></thead><tbody>
+      {% for r in races.past %}<tr><td>{{ r.date }}</td><td>{{ r.name }}</td><td>{{ r.sport or '—' }}</td><td>{{ metric(r.km,' km',2) }}</td><td>{{ metric(r.gain_m,' m') }}</td><td>{{ metric(r.loss_m,' m') }}</td><td>{{ race_duration(r.duration_s) }}</td><td>{{ race_duration(r.elapsed_s) }}</td><td>{{ race_pace(r.pace_s_km) }}</td><td>{{ metric(r.avg_hr,' bpm') }}</td><td class="race-notes">{{ r.notes or '—' }}</td></tr>{% endfor %}
+      </tbody></table></div>{% endif %}
+    </details>
+    <details class="race-panel">
+      <summary>Next races · {% if races.next is none %}Unavailable{% else %}{{ races.next|length }}{% endif %}</summary>
+      <p class="race-small">Source: {{ races.goals_file }} · Edit the file and click Refresh races. Example goals are displayed but excluded from Killian’s analysis until you remove the example flag or set it to false.</p>
+      {% if races.next_error %}<p>{{ races.next_error }}</p>
+      {% elif not races.next %}<p>No upcoming goals configured.</p>
+      {% else %}<div class="race-scroll"><table><thead><tr><th>Date</th><th>Race</th><th>Sport</th><th>Days away</th><th>Distance</th><th>D+</th><th>D+ / km</th><th>Priority</th><th>Notes</th></tr></thead><tbody>
+      {% for r in races.next %}<tr><td>{{ r.date }}</td><td>{{ r.name }}{% if r.example %} <small>(example)</small>{% endif %}</td><td>{{ r.sport or '—' }}</td><td>{{ r.days_until }}</td><td>{{ metric(r.km,' km',2) }}</td><td>{{ metric(r.gain_m,' m') }}</td><td>{{ metric(r.vertical_m_per_km,' m',1) }}</td><td>{{ r.priority or '—' }}</td><td class="race-notes">{{ r.notes or '—' }}</td></tr>{% endfor %}
+      </tbody></table></div>{% endif %}
+    </details>
+  </section>
+  {% else %}<p class="muted">Race history unavailable.</p>{% endif %}
+
+      </div>
+      <div data-settings-content="athlete" hidden>
+  {% if athlete %}
+  <section class="race-panels" aria-label="Athlete data">
+    <div class="race-toolbar"><span>Athlete profile · {{ athlete.as_of }} {{ athlete.fetched_at }} · cached for the day</span><a href="{{ athlete_refresh_url }}">Refresh athlete data</a></div>
+    <details class="race-panel">
+      <summary>Athlete data · Garmin profile &amp; sport-specific HR zones</summary>
+      <p class="race-small">Current settings, not historical. Missing values are unavailable from Garmin; no threshold HR is included. Running VO₂ max only.</p>
+      {% if athlete.unavailable_requests %}<p class="race-small">Unavailable: {{ athlete.unavailable_requests|join(', ') }}</p>{% endif %}
+      {% set body = athlete.body_composition or {} %}{% set vo2 = athlete.running_vo2max or {} %}
+      <div class="race-scroll"><table><tbody>
+        {% for label, value in [('Age', metric(athlete.chronological_age_years,' years',1)), ('Fitness age',metric(athlete.fitness_age_years,' years',1)), ('Height',metric(athlete.height_cm,' cm',1)), ('Weight',metric(body.get('weight_kg'),' kg',2)), ('Body fat',metric(body.get('body_fat_pct'),' %',1)), ('BMI',metric(body.get('bmi'),'',1)), ('Weight date',body.get('measured_on') or '—'), ('Running VO₂ max',metric(vo2.get('value_ml_kg_min'),' ml/kg/min',1)), ('VO₂ max date',vo2.get('measured_on') or '—'), ('Available training days',athlete.available_training_days|join(', ') if athlete.available_training_days else '—'), ('Preferred long training days',athlete.preferred_long_training_days|join(', ') if athlete.preferred_long_training_days else '—')] %}
+        <tr><th>{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}
+      </tbody></table></div>
+      <p class="race-small">HR ranges in bpm. DEFAULT applies when there is no sport-specific configuration. Values are current, not historic.</p>
+      {% if athlete.sport_hr_zones %}<div class="race-scroll"><table><thead><tr><th>Sport</th><th>Method</th><th>Max HR</th><th>Resting HR used</th><th>Auto RHR</th>{% for n in range(1,6) %}<th>Z{{ n }}</th>{% endfor %}</tr></thead><tbody>
+        {% for z in athlete.sport_hr_zones %}<tr><td>{{ z.sport }}</td><td>{{ z.get('calculation_method') or '—' }}</td><td>{{ metric(z.get('max_hr_bpm'),' bpm') }}</td><td>{{ metric(z.get('resting_hr_used_bpm'),' bpm') }}</td><td>{{ z.get('resting_hr_auto_update') if z.get('resting_hr_auto_update') is not none else '—' }}</td>
+        {% for n in range(1,6) %}{% set key = 'Z' ~ n %}{% set bounds = z.get('zone_ranges_bpm',{}).get(key) %}{% set floor = z.zone_floors_bpm.get(key) %}<td>{% if bounds %}{{ bounds[0] }}–{{ bounds[1] if bounds[1] is not none else '?' }}{% elif floor is not none %}floor {{ floor }}{% else %}—{% endif %}</td>{% endfor %}</tr>{% endfor %}
+      </tbody></table></div>{% else %}<p>HR zones unavailable.</p>{% endif %}
+    </details>
+  </section>
+  {% endif %}
+
+      {% if not athlete %}<p class="muted">Athlete data unavailable.</p>{% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="dialog-foot"><span class="muted">Local application · Browser preferences</span><button type="button" class="shell-button" id="settings-done">Done</button></div>
+</dialog>
+{% if tab == 'activities' and rows %}
+<dialog id="vo2-trend-dialog" class="shell-dialog trend-dialog" aria-labelledby="vo2-trend-heading">
+  <div class="dialog-head"><div><h2 id="vo2-trend-heading">Effective VO₂max trend</h2><p class="muted">All activities matching the current search filters, across every page.</p></div><button type="button" class="shell-button" id="vo2-trend-close">Close</button></div>
+  <p id="vo2-trend-status" role="status" class="muted"></p>
+  <div id="vo2-trend-legend" class="trend-legend" hidden><span><i></i>Activity Effective VO₂max</span><span id="vo2-linear-legend"><i></i>Linear trend</span></div>
+  <div class="trend-chart-wrap" id="vo2-chart-wrap" hidden><svg id="vo2-trend-chart" role="img" aria-label="Effective VO₂max by activity date with a linear trend"></svg><div id="vo2-trend-tip" class="trend-tip" role="tooltip" hidden></div></div>
+  <p class="muted trend-note">ml/kg/min · Local Runalyze-style estimate, not Garmin VO₂max. Trail running excluded. The trend is an ordinary least-squares fit over elapsed days, not a prediction. Compare similar sessions and routes.</p>
+</dialog>
+{% endif %}
 <aside id="killian-console" hidden aria-label="Killian agent activity console">
   <button id="killian-console-toggle" type="button" aria-expanded="true" aria-controls="killian-console-body"><span>⌘ Killian · Agent activity <span id="killian-console-state"></span></span><span id="killian-console-arrow">▾</span></button>
   <div id="killian-console-body" role="log" aria-label="Tool calls and decision summaries"></div>

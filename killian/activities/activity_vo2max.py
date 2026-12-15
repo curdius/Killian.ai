@@ -129,3 +129,52 @@ def display_estimate(result, activity):
              + 'Not measured VO2max or Garmin VO2max. '
              + ' '.join(cautions))
     return f"{result['value']:.2f}", title, bool(cautions)
+
+
+def effective_vo2max_trend(activities, max_hr, correction_factor=1.0):
+    """Use the same estimates as the grid; regress against elapsed calendar days.
+
+    Every eligible dated activity is a point, even on duplicate dates. No
+    pagination, smoothing, interpolation of missing estimates or extrapolation.
+    """
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    points = []
+    missing_estimate = missing_date = 0
+    for activity in activities:
+        estimate = effective_vo2max(activity, max_hr, correction_factor)
+        value = estimate.get('value')
+        if value is None:
+            missing_estimate += 1
+            continue
+        local = activity.get('startTimeLocal')
+        try:
+            stamp = datetime.fromisoformat(str(local or activity.get('startTimeGMT') or '').replace('Z', '+00:00'))
+            if not local and stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            if not local and stamp.tzinfo is not None:
+                stamp = stamp.astimezone(ZoneInfo('Europe/Zurich'))
+            day = stamp.date().isoformat()
+        except (ValueError, TypeError, OverflowError):
+            missing_date += 1
+            continue
+        points.append({'date': day, 'start': stamp.isoformat(),
+                       'name': str(activity.get('activityName') or 'Untitled activity'),
+                       'value': round(value, 2),
+                       'activity_id': str(activity.get('activityId') or '')})
+    points.sort(key=lambda p: (p['date'], p['start'], p['activity_id']))
+    trend = []
+    if len(points) >= 2:
+        xs = [datetime.fromisoformat(p['date']).toordinal() for p in points]
+        origin = xs[0]
+        xs = [x - origin for x in xs]
+        ys = [p['value'] for p in points]
+        xmean, ymean = sum(xs) / len(xs), sum(ys) / len(ys)
+        variance = sum((x - xmean)**2 for x in xs)
+        if variance > 0:
+            slope = sum((x - xmean) * (y - ymean) for x, y in zip(xs, ys)) / variance
+            trend = [{'date': points[i]['date'], 'value': round(ymean + slope * (xs[i] - xmean), 4)}
+                     for i in (0, -1)]
+    return {'points': points, 'trend': trend, 'matching_count': len(activities),
+            'missing_estimate': missing_estimate, 'missing_date': missing_date,
+            'max_hr': max_hr, 'correction_factor': correction_factor}

@@ -102,10 +102,11 @@ class TestRace(unittest.TestCase):
         template = (Path(__file__).resolve().parents[1] / 'killian/web/templates/index.html').read_text()
         env=Environment(autoescape=True)
         env.parse(template)
-        panel=template[template.index('  {% if races %}'):template.index('  <nav class="view-tabs"')]
+        panel=template[template.index('  {% if races %}'):template.index('      <div data-settings-content="athlete"')]
         self.write([{**GOAL,'example':True}])
         snapshot=RaceCache().get('a',TODAY,lambda:nullcontext(Client()),goals_path=self.path)
-        html=env.from_string(panel).render(races=snapshot,races_refresh_url='/',race_duration=lambda x:'duration',race_pace=lambda x:'pace')
+        macro=next(line.strip() for line in template.splitlines() if '{% macro metric(value,' in line)
+        html=env.from_string(macro+panel).render(races=snapshot,races_refresh_url='/',race_duration=lambda x:'duration',race_pace=lambda x:'pace')
         for expected in ['Mountain ultra','(example)','goals.json','5000 m','64.9 m','Mountain race']:
             self.assertIn(expected,html)
         self.assertEqual(html.count('<details class="race-panel">'),2)

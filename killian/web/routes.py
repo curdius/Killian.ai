@@ -31,7 +31,7 @@ feedback_cache = FeedbackCache()
 recovery_cache = RecoveryCache()
 from time import monotonic
 from killian.agent.model_settings import local_models, capabilities, resolve_settings
-from killian.activities.activity_vo2max import effective_vo2max, running_max_hr, display_estimate
+from killian.activities.activity_vo2max import effective_vo2max, running_max_hr, display_estimate, effective_vo2max_trend
 
 race_cache = RaceCache()
 athlete_cache = AthleteCache()
@@ -333,16 +333,30 @@ def _workout_names(workouts: Any) -> str:
         name = workout.get("workoutName")
         name = name.strip() if isinstance(name, str) else ""
 
-        if name:
-            names.append(name)
+        if not name:
+            # Garmin may return a generic, empty placeholder for a free activity.
+            # Only recognize the empty shape; unnamed workouts with actual steps
+            # or identifying metadata are still unresolved, not negative matches.
+            raw_name = workout.get("workoutName")
+            blank_name = raw_name is None or isinstance(raw_name, str) and not raw_name.strip()
+            sport = workout.get("sport")
+            generic = isinstance(sport, str) and sport.strip().upper() == "GENERIC"
+            no_steps = workout.get("steps") in (None, [])
+            no_manufacturer = workout.get("manufacturer") in (None, "")
+            no_id = workout.get("workoutId") in (None, "", 0)
+            if blank_name and generic and no_steps and no_manufacturer and no_id:
+                continue
+            raise ValueError("Linked workout name missing")
+        names.append(name)
 
     return " / ".join(dict.fromkeys(names)) or "—"
 
 # Activity enrichment: fill workout names only when needed and reuse successful lookups.
 def _add_activity_workouts(
-    client: GarminPersonalApiClient, api_key: str, activities: list[dict[str, Any]]
+    client: GarminPersonalApiClient, api_key: str, activities: list[dict[str, Any]],
+    *, full_names: bool = False,
 ) -> None:
-    """Enrich the current page, using the existing authenticated client."""
+    """Resolve linked names; full_names bypasses possibly truncated summaries."""
     fingerprint = sha256(api_key.encode("utf-8")).hexdigest()
     stop_lookups = False
 
@@ -352,13 +366,7 @@ def _add_activity_workouts(
 
         # Keep successful enrichment in the search snapshot even if the
         # smaller shared workout cache has been evicted.
-        if activity.get("_workout_display") not in (None, "Unavailable"):
-            continue
-
-        # Use the summary name directly if Garmin provides one.
-        name = activity.get("workoutName")
-        if isinstance(name, str) and name.strip():
-            activity["_workout_display"] = name.strip()
+        if not full_names and activity.get("_workout_display") not in (None, "Unavailable"):
             continue
 
         try:
@@ -375,6 +383,12 @@ def _add_activity_workouts(
             activity["_workout_display"] = cached_name
             continue
 
+        # Use the summary only when no verified cached result is available.
+        name = activity.get("workoutName")
+        if not full_names and isinstance(name, str) and name.strip():
+            activity["_workout_display"] = name.strip()
+            continue
+
         if stop_lookups:
             activity["_workout_display"] = "Unavailable"
             continue
@@ -387,7 +401,10 @@ def _add_activity_workouts(
             activity["_workout_display"] = "Unavailable"
             # A missing resource is specific to one activity. For other failures,
             # stop this page's extra calls (e.g. rate limits or network problems).
-            if getattr(exc, "status_code", None) != 404:
+            status = getattr(exc, "status_code", None)
+            if status is None:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status != 404 and not isinstance(exc, ValueError):
                 stop_lookups = True
             continue
 
@@ -397,6 +414,36 @@ def _add_activity_workouts(
             _workout_cache.clear()
         _workout_cache[cache_key] = name
         activity["_workout_display"] = name
+
+
+# Agent workout-name filters must use the endpoint cache, not summary names.
+# Resolve every candidate, including rows beyond the visible/detail limit. The
+# existing helper stops new calls after service-wide failure (e.g. rate limit).
+def _resolve_activity_workouts(items: list[dict[str, Any]], api_key: str) -> None:
+    fingerprint = sha256(api_key.encode("utf-8")).hexdigest()
+    with _search_lock:
+        pending = []
+        for item in items:
+            item["_workout_display"] = "Unavailable"
+            try:
+                activity_id = int(item["activityId"])
+                if activity_id <= 0:
+                    continue
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            cached = _workout_cache.get((fingerprint, activity_id))
+            if cached is not None:
+                item["_workout_display"] = cached
+            else:
+                pending.append(item)
+        if not pending:
+            return
+        try:
+            with _open_activity_client(api_key) as client:
+                _add_activity_workouts(client, api_key, pending, full_names=True)
+        except Exception as exc:
+            # Authentication/transport failures leave unresolved rows explicit.
+            app.logger.warning("Garmin full workout lookup failed: %s", type(exc).__name__)
 
 
 # API pagination: collect matching activities before global sorting and filtering.
@@ -477,6 +524,13 @@ def _in_range(value: Any, bounds: tuple[float | None, float | None], scale: floa
     return (minimum is None or number >= minimum) and (maximum is None or number <= maximum)
 
 
+def _filter_activity_summaries(activities, distance_bounds, elevation_bounds):
+    """Use identical distance and elevation filters for grid and trend."""
+    return [item for item in activities
+            if _in_range(item.get("distance"), distance_bounds, 1000)
+            and _in_range(item.get("elevationGain"), elevation_bounds)]
+
+
 def _activity_sort_value(item: dict[str, Any], sort_by: str) -> str | float | None:
     if sort_by == "effective_vo2max":
         return (item.get("_effective_vo2max") or {}).get("value")
@@ -515,7 +569,7 @@ def _open_activity_client(api_key: str) -> GarminPersonalApiClient:
 def _cached_activity_summaries(*, api_key, start_date, end_date, activity_type, sort_by="date", direction="desc", refresh=False):
     """Shared raw Garmin cache for grid, training windows and agent searches.
     Cache identity is the account fingerprint and exact API filter/date range.
-    Only the grid enriches missing workout names via additional API requests.
+    The grid enriches visible rows; agent workout-name filters explicitly resolve full linked names.
     """
     cache_key = (sha256(api_key.encode("utf-8")).hexdigest(),
                  start_date, end_date, activity_type)
@@ -584,9 +638,7 @@ def search_activities(
         # Filter cached raw summaries before sorting, enrichment and pagination.
         # Distance bounds are kilometres; Garmin distance is in metres.
         # Elevation bounds apply only to positive elevation gain (D+).
-        activities = [item for item in activities
-                      if _in_range(item.get("distance"), distance_bounds, 1000)
-                      and _in_range(item.get("elevationGain"), elevation_bounds)]
+        activities = _filter_activity_summaries(activities, distance_bounds, elevation_bounds)
 
         # Only workout sorting requires enrichment of the complete filtered set.
         if sort_by == "workout":
@@ -1345,7 +1397,7 @@ def killian_analysis(day: str) -> Response:
     refreshed_activity_ranges = set()
     def read_activity_range(first: date, last: date, activity_type: str = "") -> list[dict]:
         # Same account-scoped raw cache as the grid. Copy rows so the tool
-        # cannot modify cached data, and never request each activity's workout.
+        # cannot modify cached data. Explicit workout filters resolve names separately.
         key = (first, last, activity_type)
         with _search_lock:
             items = _cached_activity_summaries(api_key=API_KEY, start_date=first.isoformat(),
@@ -1357,7 +1409,7 @@ def killian_analysis(day: str) -> Response:
             for item in rows:
                 try:
                     cached = _workout_cache.get((fingerprint, int(item["activityId"])))
-                    if cached and not item.get("workoutName"):
+                    if cached is not None:
                         item["_workout_display"] = cached
                 except (KeyError, TypeError, ValueError):
                     pass
@@ -1431,6 +1483,7 @@ def killian_analysis(day: str) -> Response:
             profile = get_athlete_snapshot()
             activity_tools = ActivityTools(read_activity_range, _in_range, _sort_activities,
                 enrich_feedback=lambda rows: _enrich_activity_feedback(rows, API_KEY, refresh=refresh),
+                resolve_workouts=lambda rows: _resolve_activity_workouts(rows, API_KEY),
                 as_of=selected, max_hr=running_max_hr(profile), correction_factor=VO2_CORRECTION_FACTOR)
             # Only personal-context requests reach this reader. Credentials remain
             # in the host closure; tools receive validated, dated metrics only.
@@ -1452,12 +1505,50 @@ def killian_analysis(day: str) -> Response:
                     headers={**headers, "X-Accel-Buffering":"no"})
 
 
+# VO2max chart: reuse the raw search cache, without enriching workouts or feedback.
+@app.get("/activities/vo2max-trend")
+def vo2max_trend() -> Response:
+    def respond(data, status=200):
+        return Response(json.dumps(data, ensure_ascii=False), status=status,
+                        mimetype="application/json", headers={"Cache-Control": "no-store"})
+    if request.headers.get("Sec-Fetch-Site") == "cross-site":
+        return respond({"error": "Cross-site requests are not permitted."}, 403)
+    if not API_KEY:
+        return respond({"error": "Garmin API key unavailable."}, 503)
+    first, last = (request.args.get(k, "").strip() for k in ("start_date", "end_date"))
+    sport = request.args.get("activity_type", "").strip()
+    try:
+        for value in (first, last):
+            if value:
+                date.fromisoformat(value)
+        if first and last and first > last:
+            raise ValueError("Invalid date range.")
+        distance = _parse_range(request.args.get("min_distance", ""), request.args.get("max_distance", ""), "distance")
+        elevation = _parse_range(request.args.get("min_elevation", ""), request.args.get("max_elevation", ""), "elevation gain")
+    except ValueError:
+        return respond({"error": "Invalid activity search filters."}, 400)
+    try:
+        try:
+            sports = search_activity_types(API_KEY)
+        except Exception:
+            sports = COMMON_SPORT_TYPES
+        if sport not in dict(sports):
+            return respond({"error": "Choose an available sport type."}, 400)
+        raw = _cached_activity_summaries(api_key=API_KEY, start_date=first,
+                                         end_date=last, activity_type=sport)
+        records = _filter_activity_summaries(raw, distance, elevation)
+        return respond(effective_vo2max_trend(records, running_max_hr(get_athlete_snapshot()), VO2_CORRECTION_FACTOR))
+    except Exception as exc:
+        app.logger.warning("VO2max trend retrieval failed: %s", type(exc).__name__)
+        return respond({"error": "Could not retrieve the activity trend. Try refreshing the search."}, 502)
+
+
 # Main controller: read query parameters, fetch/cache data, and render the page.
 @app.get("/")
 def index() -> str:
-    tab = request.args.get("tab", "activities")
-    if tab not in ("activities", "training", "calendar"):
-        tab = "activities"
+    tab = request.args.get("tab", "activities" if request.args.get("searched") == "1" else "today")
+    if tab not in ("today", "activities", "training", "calendar"):
+        tab = "today"
     today = date.today()
     cal_today = datetime.now(CALENDAR_TZ).date()
     monday = _calendar_week(request.args.get('calendar_week', ''), cal_today)
@@ -1500,7 +1591,7 @@ def index() -> str:
     athlete = get_athlete_snapshot(refresh=request.args.get("athlete_refresh") == "1")
     vo2_hrmax = running_max_hr(athlete)
 
-    if API_KEY and tab != "calendar":
+    if API_KEY and tab in ("activities", "training"):
         try:
             activity_types = search_activity_types(API_KEY)
         except Exception as exc:
@@ -1529,7 +1620,7 @@ def index() -> str:
             except Exception as exc:
                 app.logger.warning("Garmin weekly training failed: %s", type(exc).__name__)
                 error = "Weekly training could not be retrieved. Check the connection or choose a narrower range, then refresh."
-    elif searched:
+    elif tab == "activities" and searched:
         try:
             if start_date:
                 date.fromisoformat(start_date)
@@ -1586,7 +1677,7 @@ def index() -> str:
         return page_url(1, field, order)
 
     total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
-    health = get_health_dashboard(API_KEY, day=health_day, refresh=request.args.get("health_refresh") == "1") if API_KEY else None
+    health = get_health_dashboard(API_KEY, day=health_day, refresh=request.args.get("health_refresh") == "1") if API_KEY and tab == "today" else None
     activity_state = dict(start_date=start_date, end_date=end_date, activity_type=activity_type,
                           page=page, sort=sort_by, direction=direction, **filters)
     if searched:
@@ -1628,6 +1719,8 @@ def index() -> str:
         training_end=training_end,
         training_state=training_state,
         activity_state=activity_state,
+        today_tab_url=url_for("index", tab="today", **view_state),
+        vo2_trend_url=url_for("vo2max_trend", start_date=start_date, end_date=end_date, activity_type=activity_type, **filters),
         activities_tab_url=url_for("index", tab="activities", **view_state),
         training_tab_url=url_for("index", tab="training", **view_state),
         health=health,

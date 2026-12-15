@@ -64,6 +64,32 @@ def test_invalid_requests_do_not_fetch(args):
     assert RecoveryTools(read,as_of=LAST).execute('search_recovery',args)['status']=='invalid_arguments'
 
 
+@pytest.mark.parametrize('name', ['search_recovery', 'summarize_recovery_history'])
+@pytest.mark.parametrize('days', [31, 184, 366, 367])
+def test_recovery_tools_share_inclusive_date_limit(name, days):
+    end = FIRST + timedelta(days=days-1)
+    calls = []
+    def read(first, last, metrics):
+        calls.append((first, last, metrics))
+        return {first: {'resting_hr_bpm': 48}, last: {'resting_hr_bpm': 50}}, []
+    tool = RecoveryTools(read, as_of=end)
+    result = tool.execute(name, {'start_date': str(FIRST), 'end_date': str(end),
+                                 'metric': 'resting_hr_bpm'})
+    if days > 366:
+        assert result['status'] == 'invalid_arguments'
+        assert '366' in result['reason'] and not calls
+        return
+    assert result['status'] == 'ok' and result['calendar_days'] == days
+    assert calls == [(FIRST, end, ['resting_hr_bpm'])]
+    if name == 'search_recovery':
+        assert len(result['days']) == days
+        assert result['days'][0] == {'date': str(FIRST), 'resting_hr_bpm': 48}
+        assert result['days'][-1] == {'date': str(end), 'resting_hr_bpm': 50}
+        assert result['days'][1]['resting_hr_bpm'] is None
+    else:
+        assert sum(p['calendar_days'] for p in result['periods']) == days
+
+
 def test_batch_cache_refresh_and_account_isolation():
     calls=[]
     class Client:
@@ -125,6 +151,18 @@ def test_agent_recovery_tools_in_both_modes(mode):
         assert events[-1]['type']=='done'
         assert {s['function']['name'] for s in schemas_seen[0]}=={'search_recovery','summarize_recovery_history'}
         assert outputs[0]['recovery_tool_results'][0]['result']['total']['resting_hr_bpm']['mean']==50
+        initial=json.loads(plans[0][1][1])
+        assert initial['personal_context']['data_scope']['computed_recovery_history']['start_date']==str(LAST-timedelta(days=6))
+        assert initial['personal_context']['data_scope']['computed_recovery_history']['end_date']==str(LAST)
+        assert initial['historical_data_scope']['historical_recovery']['status']=='not_retrieved'
+        final_scope=outputs[0]['historical_data_scope']
+        assert final_scope['historical_activities']['status']=='not_retrieved'
+        assert final_scope['historical_recovery']['status']=='retrieved'
+        assert final_scope['historical_recovery']['results'][0]['granularity']=='period aggregates'
+        assert final_scope['historical_recovery']['results'][0]['start_date']==str(FIRST)
+        if mode=='react':
+            assert json.loads(plans[1][1][1])['historical_data_scope']['historical_recovery']['status']=='retrieved'
+
         evidence=outputs[0]['recovery_tool_results'][0]['result']
         assert evidence['period_mean_comparison']['metrics']['resting_hr_bpm']['first_period_mean']==50
         assert evidence['period_mean_comparison']['metrics']['resting_hr_bpm']['period_mean_change'] is None
@@ -182,3 +220,16 @@ def test_period_comparison_missing_boundary_and_zero_baseline():
     assert result['period_mean_comparison']=={'status':'insufficient_periods','metrics':{}}
     result=tool.execute('summarize_recovery_history',{'start_date':'2026-01-01','end_date':'2026-03-01','group_by':'month','metric':'overnight_hrv_ms'})
     assert result['period_mean_comparison']['status']=='no_comparable_data'
+
+
+def test_history_scope_reports_truncated_daily_rows_and_failed_retrieval():
+    scope=KillianCoach._history_scope([
+        {'tool':'search_recovery','result':{'status':'ok','start_date':'2026-01-01','end_date':'2026-01-05',
+          'agent_context_truncated':True,'days':[{'date':'2026-01-01','resting_hr_bpm':48}]}},
+        {'tool':'search_activities','result':{'status':'unavailable','start_date':'2026-01-01','end_date':'2026-01-05'}}])
+    assert scope['historical_activities']['status']=='attempted_no_successful_result'
+    daily=scope['historical_recovery']['results'][0]
+    assert daily['granularity']=='daily measurements'
+    assert daily['end_date']=='2026-01-05'
+    assert daily['last_daily_date_supplied']=='2026-01-01'
+    assert daily['daily_rows_supplied']==1 and daily['agent_context_truncated']

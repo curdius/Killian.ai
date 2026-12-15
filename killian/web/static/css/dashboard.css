@@ -248,3 +248,92 @@
     #killian-sources { margin-top:10px; font-size:.78rem; }
     #killian-sources a { color:inherit; text-decoration:underline; }
     #killian-sources li { margin:4px 0; }
+
+/* Application shell only. Existing recovery cards and sleep visualization are unchanged. */
+:root { --shell-bg:#fff; --shell-border:#dce3e8; --shell-muted:#5f6b76; --shell-purple:#7052b5; --trend-blue:#287dc2; --trend-orange:#c66a21; }
+[hidden] { display:none !important; }
+.appbar { background:var(--shell-bg); border-bottom:1px solid var(--shell-border); }
+.appbar-inner { width:min(1180px,calc(100% - 32px)); margin:auto; display:flex; align-items:center; gap:22px; min-height:96px; }
+.app-brand { flex-shrink:0; display:grid; gap:3px; }
+.app-brand strong { font-size:1.8rem; letter-spacing:-.035em; line-height:1.15; }
+.app-brand small,.dock-title small { color:var(--shell-muted); font-size:.9rem; line-height:1.35; }
+.appbar .view-tabs { margin:0; border:0; align-self:stretch; align-items:center; flex:1; flex-wrap:wrap; }
+.appbar .view-tabs a { text-decoration:none; font-size:1.12rem; font-weight:600; padding:14px 15px; border-radius:9px; white-space:nowrap; margin:0; }
+.appbar .view-tabs a[aria-current="page"] { background:rgba(8,127,91,.09); border-color:transparent; }
+main { margin-top:22px; }
+.account-label { font-size:.8rem; }
+.shell-button { align-self:center; background:transparent; border:1px solid var(--shell-border); color:inherit; font-size:.85rem; min-height:34px; padding:5px 12px; }
+.shell-button:hover { background:rgba(112,82,181,.09); }
+.appbar #killian-settings-toggle { font-size:1rem; min-height:44px; padding:8px 15px; }
+/* Center the assistant in the usable viewport, above any open console.
+   Its internal scroll area still limits long answers to the available height. */
+#killian-dock { position:fixed; right:16px; top:calc((100dvh - var(--console-height,0px)) / 2); transform:translateY(-50%); z-index:900; width:min(440px,calc(100vw - 32px)); max-height:calc(100dvh - 32px - var(--console-height,0px)); display:flex; flex-direction:column; box-sizing:border-box; background:var(--shell-bg); border:1px solid rgba(112,82,181,.45); border-radius:13px; box-shadow:0 12px 44px #17212b29; overflow:hidden; }
+#killian-dock[data-view="answer"] { width:min(780px,calc(100vw - 32px)); }
+#killian-dock[data-view="ask"] { width:min(560px,calc(100vw - 32px)); }
+#killian-dock.is-collapsed { width:min(290px,calc(100vw - 32px)); }
+.dock-header { padding:16px 18px; display:flex; align-items:center; gap:12px; background:rgba(112,82,181,.07); color:var(--shell-purple); flex-shrink:0; }
+.dock-header > svg { width:30px; height:30px; flex-shrink:0; }
+.dock-title { display:grid; flex:1; gap:3px; min-width:0; }
+.dock-title strong { font-size:1.4rem; line-height:1.15; }
+.dock-header .shell-button { font-size:1.25rem; min-width:44px; min-height:44px; flex-shrink:0; }
+#killian-dock-body { display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+.dock-scroll { padding:18px 20px 4px; overflow:auto; overscroll-behavior:contain; min-height:0; }
+.dock-scroll h3 { margin:0 0 8px; font-size:1.2rem; }
+.dock-scroll .muted { font-size:1rem; line-height:1.5; }
+.dock-scroll .killian-panel,.dock-scroll .killian-ask { padding:0; border:0; margin:0; font-size:1rem; }
+.dock-scroll .killian-meta,.dock-scroll .killian-warnings { font-size:.85rem; }
+.dock-scroll .killian-ask label { font-size:.95rem; }
+.dock-scroll .killian-ask .ask-options { display:grid; gap:4px; }
+.dock-scroll .ask-options input { min-height:0; accent-color:var(--shell-purple); }
+.dock-actions { padding:12px 20px; display:flex; flex-wrap:wrap; gap:8px; flex-shrink:0; }
+#killian-dock .killian-button,.dock-actions .shell-button { font-size:1rem; min-height:42px; padding:7px 12px; }
+.dock-actions #killian-button,.dock-scroll #killian-ask-submit { background:var(--shell-purple); color:white; border-color:transparent; }
+#killian-dock[data-view="home"] .dock-actions,#killian-dock:not([data-view]) .dock-actions { flex-direction:column; align-items:stretch; }
+#killian-dock[data-view="home"] .dock-actions button,#killian-dock:not([data-view]) .dock-actions button { justify-content:center; align-self:stretch; }
+.dock-footer { border-top:1px solid var(--shell-border); color:var(--shell-muted); padding:10px 20px; font-size:.82rem; flex-shrink:0; }
+.shell-dialog { box-sizing:border-box; width:min(960px,calc(100vw - 32px)); max-height:calc(100dvh - 48px); overflow:auto; background:var(--shell-bg); color:inherit; border:1px solid var(--shell-border); border-radius:14px; padding:20px; box-shadow:0 18px 60px #0003; }
+.shell-dialog::backdrop { background:#14203380; }
+.dialog-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; border-bottom:1px solid var(--shell-border); padding-bottom:12px; }
+.dialog-head h2 { margin:0 0 6px; font-size:1.2rem; }
+.dialog-head p { margin:0; font-size:.85rem; }
+.settings-layout { display:grid; grid-template-columns:190px minmax(0,1fr); gap:18px; margin-top:16px; }
+.settings-nav { display:flex; flex-direction:column; gap:6px; }
+.settings-nav button { width:100%; min-height:36px; color:inherit; background:transparent; text-align:left; font-size:.85rem; }
+.settings-nav button[aria-pressed="true"] { background:rgba(112,82,181,.12); color:var(--shell-purple); }
+.settings-content { min-width:0; }
+.settings-content .race-panels,.settings-content .killian-settings { margin:0; }
+.dialog-foot { display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--shell-border); margin-top:16px; padding-top:12px; font-size:.8rem; }
+.dialog-foot .muted { margin:0; }
+.activity-pagination { flex-wrap:wrap; gap:10px; }
+/* The grid control buttons have their own gray background. Override both
+   foreground and background here so the trend action stays readable. */
+#vo2-trend-open { background:#7052b5; color:#fff; border:1px solid transparent; font-size:.98rem; font-weight:700; min-height:38px; padding:5px 16px; }
+#vo2-trend-open:hover { background:#5b4099; }
+#vo2-trend-open:focus-visible { outline:2px solid var(--shell-purple); outline-offset:3px; }
+.trend-dialog { width:min(1050px,calc(100vw - 32px)); }
+.trend-legend { display:flex; flex-wrap:wrap; gap:20px; font-size:.82rem; margin:12px 0; }
+.trend-legend span { display:flex; align-items:center; gap:7px; }
+.trend-legend i { display:inline-block; width:24px; border-top:3px solid var(--trend-blue); }
+#vo2-linear-legend i { border-color:var(--trend-orange); border-top-style:dashed; }
+.trend-chart-wrap { position:relative; width:100%; }
+#vo2-trend-chart { width:100%; display:block; overflow:visible; touch-action:pan-y; }
+#vo2-trend-chart text { fill:var(--shell-muted); font-size:12px; }
+#vo2-trend-chart .grid { stroke:var(--shell-border); stroke-width:1; }
+#vo2-trend-chart .activity-line { stroke:var(--trend-blue); stroke-width:1.6; fill:none; }
+#vo2-trend-chart .trend-line { stroke:var(--trend-orange); stroke-width:2.5; stroke-dasharray:7 5; fill:none; }
+#vo2-trend-chart .activity-point { fill:var(--trend-blue); stroke:var(--shell-bg); stroke-width:1; cursor:crosshair; }
+#vo2-trend-chart .activity-point:focus { stroke:currentColor; stroke-width:2; outline:none; }
+.trend-tip { position:absolute; pointer-events:none; padding:9px 12px; background:var(--shell-bg); border:1px solid var(--shell-border); border-radius:8px; box-shadow:0 3px 14px #0002; z-index:1; max-width:min(270px,90%); font-size:.8rem; white-space:pre-line; overflow-wrap:anywhere; }
+.trend-note { font-size:.78rem; margin:14px 0 0; }
+@media (prefers-color-scheme:dark) { :root { --shell-bg:#18222c; --shell-border:#35424d; --shell-muted:#a9b5bf; --shell-purple:#c1a5ff; --trend-blue:#68b6f4; --trend-orange:#f1ab62; } .dock-actions #killian-button,.dock-scroll #killian-ask-submit { background:#7052b5; } }
+@media (max-width:1050px) { .appbar-inner { flex-wrap:wrap; gap:8px; padding:10px 0; } .appbar .view-tabs { order:3; flex-basis:100%; } .appbar #killian-settings-toggle { margin-left:auto; } .settings-layout { grid-template-columns:1fr; } .settings-nav { flex-direction:row; flex-wrap:wrap; } .settings-nav button { width:auto; } }
+@media (max-height:550px) { #killian-console-body { max-height:20vh; } .dock-footer { display:none; } }
+
+@media (max-width:600px) {
+  .appbar-inner { gap:8px; }
+  .app-brand strong { font-size:1.55rem; }
+  .appbar .view-tabs a { font-size:1rem; padding:10px 9px; }
+  .dock-header { padding:12px 14px; }
+  .dock-scroll { padding:14px 16px 4px; }
+  .dock-actions { padding:10px 16px; }
+}

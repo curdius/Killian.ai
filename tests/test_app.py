@@ -30,7 +30,10 @@ def test_initial_page_is_empty(monkeypatch):
     client = app_module.app.test_client()
     response = client.get('/')
     assert response.status_code == 200
-    assert b'Choose filters and search to load activities.' in response.data
+    assert b'aria-current="page">Today</a>' in response.data
+    assert b'id="killian-dock"' in response.data
+    assert b'Choose filters and search to load activities.' not in response.data
+    assert b'Choose filters and search to load activities.' in client.get('/?tab=activities').data
     assert b'/static/css/dashboard.css' in response.data
     assert b'/static/js/dashboard.js' in response.data
     search.assert_not_called()
@@ -114,3 +117,18 @@ def test_invalid_date_range_does_not_call_garmin(monkeypatch):
     assert response.status_code == 200
     assert b'from date must be on or before the to date' in response.data
     search.assert_not_called()
+
+
+def test_vo2max_trend_uses_all_filtered_summaries_without_workout_details(monkeypatch):
+    from tests.test_vo2max_trend import run
+    raw = [run(i, i, 8000 + 100*i) for i in range(1, 29)]
+    raw += [dict(run(1, 30), activityType='trail_running'), run(2, 31, 4000)]
+    cached = MagicMock(return_value=raw)
+    monkeypatch.setattr(app_module, '_cached_activity_summaries', cached)
+    monkeypatch.setattr(app_module, 'get_athlete_snapshot', lambda **kwargs: {'sport_hr_zones':[{'sport':'RUNNING','max_hr_bpm':175}]})
+    response = app_module.app.test_client().get('/activities/vo2max-trend?start_date=2026-09-01&end_date=2026-09-30&min_distance=5')
+    assert response.status_code == 200
+    result = response.get_json()
+    assert len(result['points']) == 28
+    assert result['matching_count'] == 29 and result['missing_estimate'] == 1
+    cached.assert_called_once_with(api_key='mock-key',start_date='2026-09-01',end_date='2026-09-30',activity_type='')
