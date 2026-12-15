@@ -317,7 +317,7 @@
           const event = JSON.parse(line);
           if (event.type === "trace") {
             addTrace(event);
-            status.textContent = event.stage === "tool_call" ? (event.message === "search_literature" ? "Killian is searching the local library…" : event.message === "search_pubmed" ? "Killian is searching PubMed…" : "Killian is reading the calendar…") : event.stage === "decision" ? "Killian is preparing the assessment…" : status.textContent;
+            status.textContent = event.stage === "tool_call" ? (event.message === "search_literature" ? "Killian is searching the local library…" : event.message === "search_pubmed" ? "Killian is searching PubMed…" : ["search_recovery", "summarize_recovery_history"].includes(event.message) ? "Killian is reading historical recovery…" : ["search_activities", "summarize_activity_history"].includes(event.message) ? "Killian is reading activity history…" : "Killian is reading the calendar…") : event.stage === "decision" ? "Killian is preparing the assessment…" : status.textContent;
           } else if (event.type === "reset") {
             text.textContent = "";
             status.textContent = "Killian is correcting evidence citations…";

@@ -24,9 +24,11 @@ from killian.context.race_context import RaceCache, coach_context
 from killian.context.athlete_context import AthleteCache
 from killian.tools.calendar_tools import CalendarTools
 from killian.tools.activity_tools import ActivityTools
+from killian.tools.recovery_tools import RecoveryTools, GarminRecoveryReader, RecoveryCache
 from killian.activities.activity_feedback import FeedbackCache, feedback
 
 feedback_cache = FeedbackCache()
+recovery_cache = RecoveryCache()
 from time import monotonic
 from killian.agent.model_settings import local_models, capabilities, resolve_settings
 from killian.activities.activity_vo2max import effective_vo2max, running_max_hr, display_estimate
@@ -1430,10 +1432,15 @@ def killian_analysis(day: str) -> Response:
             activity_tools = ActivityTools(read_activity_range, _in_range, _sort_activities,
                 enrich_feedback=lambda rows: _enrich_activity_feedback(rows, API_KEY, refresh=refresh),
                 as_of=selected, max_hr=running_max_hr(profile), correction_factor=VO2_CORRECTION_FACTOR)
+            # Only personal-context requests reach this reader. Credentials remain
+            # in the host closure; tools receive validated, dated metrics only.
+            recovery_tools = RecoveryTools(GarminRecoveryReader(
+                lambda: _open_activity_client(API_KEY), recovery_cache,
+                ACCOUNT + ':' + sha256(API_KEY.encode()).hexdigest(), refresh=refresh), as_of=selected)
             for event in killian_coach.analyse(account=ACCOUNT, day=selected, health=health, recovery_history=history,
                                                fetch_activities=recent_activities, fetch_calendar=garmin_schedule,
                                                race_context=coach_context(get_race_snapshot(), selected), athlete_profile=profile, refresh=refresh, settings=settings,
-                                               question=question, system_prompt=system_prompt, research=research, calendar_tools=calendar_tools, coaching=coaching, activity_tools=activity_tools):
+                                               question=question, system_prompt=system_prompt, research=research, calendar_tools=calendar_tools, coaching=coaching, activity_tools=activity_tools, recovery_tools=recovery_tools):
                 yield encode(event)
         except ModuleNotFoundError as exc:
             app.logger.warning("Killian dependency missing: %s", exc.name)

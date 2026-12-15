@@ -21,7 +21,7 @@ def fit_observation(result, remaining):
     if len(packed(result)) <= remaining:
         return result
     trimmed = dict(result)
-    for field in ('activities', 'periods'):
+    for field in ('activities', 'periods', 'days'):
         if isinstance(trimmed.get(field), list):
             rows = trimmed[field]
             trimmed[field] = []
@@ -110,7 +110,7 @@ def investigate(*, select, execute, initial, allowed, rounds, max_calls,
             remaining = max(0,context_chars-len(packed(observations))-len(packed({'tool':safe_name,'result':{}}))-256)
             obs['result'] = fit_observation(result, remaining)
             if obs['result'] != result:
-                yield {'type':'trace','stage':'warning','message':f'{safe_name}: observation reduced to fit agent evidence budget.', 'data':{'status':obs['result'].get('status'),'included_activities':obs['result'].get('activities_included_count'),'included_periods':obs['result'].get('periods_included_count')}}
+                yield {'type':'trace','stage':'warning','message':f'{safe_name}: observation reduced to fit agent evidence budget.', 'data':{'status':obs['result'].get('status'),'included_activities':obs['result'].get('activities_included_count'),'included_periods':obs['result'].get('periods_included_count'),'included_days':obs['result'].get('days_included_count')}}
             observations.append(obs)
             if result.get('status') == 'duplicate_call' or safe_name == 'unavailable_tool':
                 yield {'type':'trace','stage':'tool_result','message':f'{safe_name}: {result["status"]}', 'data':result}

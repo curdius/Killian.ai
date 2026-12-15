@@ -29,7 +29,7 @@ flowchart TD
     APP --> CTX[Training and recovery context]
     CTX --> AGENT[Killian coach]
     AGENT <--> LLM[Ollama / local LLM]
-    AGENT --> TOOLS[Activity and calendar tools]
+    AGENT --> TOOLS[Activity, recovery and calendar tools]
     TOOLS --> APP
     AGENT --> RAG[Local literature and coaching retrieval]
     RAG --> DB[(ChromaDB)]
@@ -40,6 +40,8 @@ flowchart TD
 ```
 
 Training totals, date windows, per-sport statistics and weekly rates are calculated in Python. The LLM interprets the results rather than calculating the statistics itself. Individual activity summaries can be retrieved on demand, so a long training history does not have to be included in every prompt.
+
+Historical recovery uses two tools: `search_recovery` for up to 30 daily readings, and `summarize_recovery_history` for up to 366 days grouped by weeks, months or halves. The latter uses the same date grouping as activity history, so the coach can compare training load and recovery over matching periods. Garmin range endpoints supply resting HR, overnight HRV, sleep, weight, running VO₂max and available stress, respiration and wake Body Battery readings. The tools calculate means, medians, variability and measurement coverage in Python, with bounded, account-specific in-memory caching. The summary also returns the change between the first and last group means, separately from changes between individual readings. Missing readings and failed ranges are reported, not filled in. Recovery trends are evidence for interpretation, not proof of training adaptation or causation.
 
 The coach uses LangChain's Ollama integration for local inference and native tool calling. There are two execution modes:
 
