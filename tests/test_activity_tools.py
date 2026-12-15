@@ -12,12 +12,12 @@ from hashlib import sha256
 from pathlib import Path
 from threading import RLock
 from unittest.mock import patch
-from activity_tools import ActivityTools
-from killian_coach import KillianCoach
-from activity_vo2max import effective_vo2max
+from killian.tools.activity_tools import ActivityTools
+from killian.agent.killian_coach import KillianCoach
+from killian.activities.activity_vo2max import effective_vo2max
 
 # Use the actual grid functions without starting Flask or authenticating.
-TREE=ast.parse(Path(__file__).with_name('app.py').read_text())
+TREE=ast.parse((Path(__file__).resolve().parents[1] / 'killian/web/routes.py').read_text())
 NAMES={'_number','_in_range','_type_name','_activity_sort_value','_sort_activities','_cached_activity_summaries'}
 
 def grid_namespace():

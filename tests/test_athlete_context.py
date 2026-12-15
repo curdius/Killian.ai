@@ -7,9 +7,9 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 from jinja2 import Environment
-from athlete_context import AthleteCache, normalize
-from killian_coach import KillianCoach, ASK_SYSTEM
-from test_ask_killian import FakeLLM, SETTINGS
+from killian.context.athlete_context import AthleteCache, normalize
+from killian.agent.killian_coach import KillianCoach, ASK_SYSTEM
+from tests.test_ask_killian import FakeLLM, SETTINGS
 
 DAY = date(2026, 12, 13)
 RAW = {
@@ -86,8 +86,7 @@ class AthleteTests(unittest.TestCase):
             self.assertIn('Whole-session totals',context['activity_data_granularity'])
 
     def test_panel_template(self):
-        tree=ast.parse(Path(__file__).with_name('app.py').read_text())
-        template=next(n.value.value for n in ast.walk(tree) if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='TEMPLATE' for t in n.targets))
+        template = (Path(__file__).resolve().parents[1] / 'killian/web/templates/index.html').read_text()
         env=Environment(autoescape=True); env.parse(template)
         panel=template[template.index('{% if athlete %}'):template.index('<nav class="view-tabs"')]
         macro=next(line.strip() for line in template.splitlines() if '{% macro metric(value,' in line)

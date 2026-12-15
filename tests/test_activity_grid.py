@@ -5,13 +5,12 @@ import unittest
 from html.parser import HTMLParser
 from pathlib import Path
 from jinja2 import Environment
-from activity_feedback import feedback
-from activity_vo2max import effective_vo2max, display_estimate
+from killian.activities.activity_feedback import feedback
+from killian.activities.activity_vo2max import effective_vo2max, display_estimate
 
-SOURCE = Path(__file__).with_name('app.py').read_text()
+SOURCE = (Path(__file__).resolve().parents[1] / 'killian/web/routes.py').read_text()
 TREE = ast.parse(SOURCE)
-TEMPLATE = next(n.value.value for n in TREE.body if isinstance(n, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == 'TEMPLATE' for t in n.targets))
+TEMPLATE = (Path(__file__).resolve().parents[1] / 'killian/web/templates/index.html').read_text()
 
 
 def render_grid(items):

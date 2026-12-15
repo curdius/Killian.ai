@@ -1,5 +1,5 @@
 """Offline ingestion command (network only for public literature and model weights).
-Run: python build_literature.py [--per-topic 8] or --doi DOI (repeatable).
+Run: python -m scripts.build_literature [--per-topic 8] or --doi DOI (repeatable).
 Use --retry-failed to retry only previously failed DOI downloads.
 Only open-access CC BY / CC0 full text with verified PMC and PubMed IDs is indexed.
 """
@@ -15,8 +15,8 @@ os.environ.setdefault('ANONYMIZED_TELEMETRY','False')
 import xml.etree.ElementTree as ET
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-from literature_tool import ROOT, MODEL, COLLECTION, QUERIES
-from pubmed_tool import TOPIC_TERMS
+from killian.tools.literature_tool import ROOT, MODEL, COLLECTION, QUERIES
+from killian.tools.pubmed_tool import TOPIC_TERMS
 
 BASE='https://www.ebi.ac.uk/europepmc/webservices/rest/'
 # Publisher-verified starter selection; supplementary topical discovery below is

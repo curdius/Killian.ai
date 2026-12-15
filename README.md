@@ -1,6 +1,6 @@
 # Killian
 
-An AI Engineering POC and exploration project connecting my two passions: software engineering and ultra running. A local AI training assistant for endurance athletes, integrating Garmin Personal API data, sports science research and coaching knowledge.**v1.0.0**
+An AI Engineering POC and exploration project connecting my two passions: software engineering and ultra running. A local AI training assistant for endurance athletes, integrating Garmin Personal API data, sports science research and coaching knowledge.**v1.1.0**
 
 This project connects by 2 biggest passions: Software Engineering and Ultra Running. 
 
@@ -29,7 +29,7 @@ flowchart TD
     APP --> CTX[Training and recovery context]
     CTX --> AGENT[Killian coach]
     AGENT <--> LLM[Ollama / local LLM]
-    AGENT --> TOOLS[Activity and calendar tools]
+    AGENT --> TOOLS[Activity, recovery and calendar tools]
     TOOLS --> APP
     AGENT --> RAG[Local literature and coaching retrieval]
     RAG --> DB[(ChromaDB)]
@@ -40,6 +40,8 @@ flowchart TD
 ```
 
 Training totals, date windows, per-sport statistics and weekly rates are calculated in Python. The LLM interprets the results rather than calculating the statistics itself. Individual activity summaries can be retrieved on demand, so a long training history does not have to be included in every prompt.
+
+Historical recovery uses two tools: `search_recovery` for up to 30 daily readings, and `summarize_recovery_history` for up to 366 days grouped by weeks, months or halves. The latter uses the same date grouping as activity history, so the coach can compare training load and recovery over matching periods. Garmin range endpoints supply resting HR, overnight HRV, sleep, weight, running VO₂max and available stress, respiration and wake Body Battery readings. The tools calculate means, medians, variability and measurement coverage in Python, with bounded, account-specific in-memory caching. The summary also returns the change between the first and last group means, separately from changes between individual readings. Missing readings and failed ranges are reported, not filled in. Recovery trends are evidence for interpretation, not proof of training adaptation or causation.
 
 The coach uses LangChain's Ollama integration for local inference and native tool calling. There are two execution modes:
 
@@ -141,10 +143,10 @@ The repository includes the ingestion and retrieval code, not the populated vect
 ### Scientific literature
 
 ```bash
-python build_literature.py
+python -m scripts.build_literature
 ```
 
-This retrieves eligible open-access articles from Europe PMC, extracts and chunks the text, and stores normalized embeddings in ChromaDB. The first run downloads the embedding model. For a smaller initial corpus, use `python build_literature.py --per-topic 0`. Use `python build_literature.py --retry-failed` to retry unsuccessful articles.
+This retrieves eligible open-access articles from Europe PMC, extracts and chunks the text, and stores normalized embeddings in ChromaDB. The first run downloads the embedding model. For a smaller initial corpus, use `python -m scripts.build_literature --per-topic 0`. Use `python -m scripts.build_literature --retry-failed` to retry unsuccessful articles.
 
 The default library location is `~/.config/garmin/literature/`. PubMed abstract searches provide a separate online research tool and do not require building the full-text index.
 
@@ -153,25 +155,29 @@ The default library location is `~/.config/garmin/literature/`. PubMed abstract 
 The second collection can index local coaching PDFs, including articles saved from Uphill Athlete. Supply only documents you are entitled to process. No source PDFs or extracted coaching content are distributed with this project.
 
 ```bash
-python build_coaching.py /path/to/your/pdfs --dry-run
-python build_coaching.py /path/to/your/pdfs
+python -m scripts.build_coaching /path/to/your/pdfs --dry-run
+python -m scripts.build_coaching /path/to/your/pdfs
 ```
 
-The dry run inspects text extraction without creating embeddings. Without an explicit path, the script looks for `2inject/` beside the source code. PDF parsing is designed for selectable text, not scanned documents. The coaching retriever uses the same locally cached embedding model as the scientific library.
+The dry run inspects text extraction without creating embeddings. Without an explicit path, the script looks for `2Inject/` at the project root (or the existing `2inject/` folder). PDF parsing is designed for selectable text, not scanned documents. The coaching retriever uses the same locally cached embedding model as the scientific library.
 
 ## Source layout
 
-| Files | Responsibility |
-| --- | --- |
-| `app.py` | Flask routes, dashboard, Garmin integration and caches |
-| `killian_coach.py`, `react_agent.py`, `model_settings.py` | Prompts, tool orchestration, model settings, bounded investigation and streaming |
-| `activity_tools.py`, `activity_feedback.py`, `activity_vo2max.py` | Activity retrieval, historical statistics, subjective feedback and fitness estimates |
-| `training_context.py`, `athlete_context.py`, `race_context.py` | Deterministic context preparation and race goals |
-| `calendar_tools.py` | Read-only calendar tools and availability |
-| `build_literature.py`, `literature_tool.py`, `pubmed_tool.py` | Scientific ingestion and retrieval |
-| `build_coaching.py`, `coaching_tool.py` | Local coaching PDF ingestion and retrieval |
-| `recovery_narrator.py` | Daily briefing and local speech generation |
-| `test_*.py`, `tests/` | Unit and regression tests |
+```text
+app.py                  Local Flask entry point
+killian/
+    agent/              Model settings and agent orchestration
+    tools/              Agent tools and research retrieval
+    context/            Athlete, race and training context
+    activities/         Activity metrics and feedback
+    recovery_narrator.py
+    web/
+        routes.py       Flask routes and dashboard services
+        templates/      Jinja HTML
+        static/         CSS and JavaScript
+scripts/                Literature and coaching ingestion
+tests/                  Unit and regression tests
+```
 
 Run the tests in the virtual environment:
 
