@@ -16,6 +16,8 @@ METRICS = {
     'body_battery_at_wake': (0, 100), 'sleep_respiration_per_min': (1, 80),
     'daily_stress': (0, 100),
 }
+# Both historical recovery tools accept the same inclusive date range.
+MAX_RECOVERY_DAYS = 366
 # Conservative batches, independent of the tool's overall date range.
 SOURCES = {
     'daily': ('get_daily_summaries', 90, ('resting_hr_bpm','daily_stress','body_battery_at_wake')),
@@ -256,12 +258,12 @@ class RecoveryTools:
 
     def schemas(self):
         props = {'start_date':{'type':'string','description':'Inclusive local YYYY-MM-DD'},
-                 'end_date':{'type':'string','description':'Inclusive local YYYY-MM-DD, not after assessment date'},
+                 'end_date':{'type':'string','description':'Inclusive local YYYY-MM-DD, not after assessment date; range up to 366 days'},
                  'metric':{'type':'string','enum':['all',*METRICS], 'description':'Default all; use a single metric for narrower evidence and fewer API requests.'}}
         def schema(name, desc, fields):
             return {'type':'function','function':{'name':name,'description':desc,'parameters':{
                 'type':'object','properties':fields,'required':['start_date','end_date'],'additionalProperties':False}}}
-        return [schema('search_recovery','Daily Garmin recovery and fitness measurements for 1–30 days, including missing readings. Use for short periods or next-day response to sessions. No historical health data sent to research services.',props),
+        return [schema('search_recovery','Daily Garmin recovery and fitness measurements for 1–366 days, including missing readings. Use for individual dated measurements and before/after workout comparisons over the full requested date range. No historical health data sent to research services.',props),
                 schema('summarize_recovery_history','Deterministic Garmin recovery statistics for 1–366 days; compare matched training blocks, use month for annual trends or halves for two periods. Includes coverage, variability, individual boundary readings and explicit first-to-last period mean comparisons; no medical or causal inference.',props | {'group_by':{'type':'string','enum':['halves','month','week'],'description':'Default halves; month = calendar months; week = consecutive 7-day periods from start, same as activity history.'}})]
 
     def execute(self, name, args):
@@ -273,7 +275,7 @@ class RecoveryTools:
             if not isinstance(args,dict) or set(args)-set(schemas[name]):
                 raise ValueError('Unsupported arguments; use the tool schema.')
             first,last = (day_of(args.get(k)) if isinstance(args.get(k), str) and len(args[k]) == 10 else None for k in ('start_date','end_date'))
-            limit = 366 if history else 30
+            limit = MAX_RECOVERY_DAYS
             if first is None or last is None or first.year<1900 or not 1 <= (last-first).days+1 <= limit or last > self.as_of:
                 raise ValueError(f'Use 1–{limit} inclusive days in YYYY-MM-DD format, ending on or before {self.as_of}.')
             metric, group = args.get('metric') or 'all', args.get('group_by') or 'halves'

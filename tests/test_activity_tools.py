@@ -18,11 +18,11 @@ from killian.activities.activity_vo2max import effective_vo2max
 
 # Use the actual grid functions without starting Flask or authenticating.
 TREE=ast.parse((Path(__file__).resolve().parents[1] / 'killian/web/routes.py').read_text())
-NAMES={'_number','_in_range','_type_name','_activity_sort_value','_sort_activities','_cached_activity_summaries'}
+NAMES={'_number','_in_range','_type_name','_activity_sort_value','_sort_activities','_cached_activity_summaries','_workout_names','_add_activity_workouts','_resolve_activity_workouts'}
 
 def grid_namespace():
     nodes=[n for n in TREE.body if isinstance(n,ast.FunctionDef) and n.name in NAMES]
-    ns={'Any':object,'math':math,'sha256':sha256,'NUMERIC_SORT_FIELDS':{'distance':'distance','elevation':'elevationGain'},'API_SORT_FIELDS':{'date':'startLocal','name':'name'},'SEARCH_CACHE_SIZE':3,'SEARCH_CACHE_TTL':900,'_search_lock':RLock(),'_search_cache':OrderedDict()}
+    ns={'Any':object,'GarminPersonalApiClient':object,'WORKOUT_CACHE_SIZE':2048,'_workout_cache':{},'app':types.SimpleNamespace(logger=types.SimpleNamespace(warning=lambda *_:None)),'math':math,'sha256':sha256,'NUMERIC_SORT_FIELDS':{'distance':'distance','elevation':'elevationGain'},'API_SORT_FIELDS':{'date':'startLocal','name':'name'},'SEARCH_CACHE_SIZE':3,'SEARCH_CACHE_TTL':900,'_search_lock':RLock(),'_search_cache':OrderedDict()}
     exec(compile(ast.Module(body=nodes,type_ignores=[]),'<grid-helpers>','exec'),ns)
     return ns
 
@@ -54,9 +54,122 @@ class ActivityTests(unittest.TestCase):
         vals=[a['effective_vo2max'] for a in result['activities']]
         self.assertEqual(vals,sorted(vals))
         self.assertAlmostEqual(vals[0],effective_vo2max(self.rows[7],175,1.12)['value'],places=2)
+        def resolve(rows):
+            for item in rows:
+                item['_workout_display'] = 'Uphill threshold' if item['activityId'] == 12 else 'Unavailable'
+        self.tool.resolve_workouts=resolve
         result=self.tool.execute('search_activities',ARGS|{'workout':'threshold'})
         self.assertEqual(result['matching_count'],1)
         self.assertEqual(result['unknown_workout_names_before_workout_filter'],11)
+
+    def test_full_workout_substring_filter_before_limit_and_cache(self):
+        # Full endpoint names may differ from both truncated summary fields.
+        # A match past character 120 and past the first 20 activities must survive.
+        from datetime import timedelta
+        long_name='Mountain session ' + 'x'*130 + ' Z4 uphill'
+        self.rows=[row(1, activityId=i, startTimeLocal=(DAY-timedelta(days=i)).isoformat()+' 10:00:00',
+                       activityName='Z4 misleading title', workoutName='truncated…',
+                       _workout_display='Z4 unverified display') for i in range(1, 41)]
+        self.rows[0]['workoutName']='Z4 misleading summary'
+        names={1:[{'workoutName':'Easy run'}], 23:[{'workoutName':long_name}],
+               31:[{'workoutName':'Warmup'}, {'workoutName':'UPHILL z4 3x12min'}],
+               37:[{'workoutName':'Lower Body Strength'}]}
+        calls=[]; opens=[]
+        def read_workout(i):
+            calls.append(i); return names.get(i, [])
+        def open_client(key):
+            opens.append(key); return nullcontext(types.SimpleNamespace(get_activity_workouts=read_workout))
+        self.ns['_open_activity_client']=open_client
+        self.tool.resolve_workouts=lambda rows:self.ns['_resolve_activity_workouts'](rows,'A')
+        args={'start_date':'2025-06-14','end_date':'2025-12-14'}
+        # Unfiltered requests never fetch the workout endpoint.
+        self.tool.execute('summarize_activity_history',args)
+        self.assertEqual(calls,[])
+        result=self.tool.execute('search_activities',args|{'workout_contains':'z4','limit':1})
+        self.assertEqual(result['status'],'ok'); self.assertEqual(result['matching_count'],2)
+        self.assertEqual(result['returned_count'],1); self.assertTrue(result['truncated'])
+        self.assertEqual(result['activities'][0]['workout'],long_name)
+        self.assertEqual(result['workout_lookup']['candidate_activities'],40)
+        self.assertEqual(result['workout_lookup']['with_linked_workout_name'],4)
+        self.assertEqual(result['workout_lookup']['without_linked_workout'],36)
+        self.assertTrue(result['workout_lookup']['complete']); self.assertFalse(result['partial'])
+        self.assertEqual(calls,list(range(1,41)))
+        lower=self.tool.execute('search_activities',args|{'workout_contains':' LOWER BODY '})
+        self.assertEqual([a['activity_id'] for a in lower['activities']],['37'])
+        hist=self.tool.execute('summarize_activity_history',args|{'workout':'Z4','group_by':'month'})
+        self.assertEqual(hist['total']['sessions'],2); self.assertTrue(hist['workout_lookup']['complete'])
+        self.assertEqual(sum(p['total']['sessions'] for p in hist['periods']),2)
+        self.assertEqual(opens,['A']); self.assertEqual(len(calls),40)
+        self.assertEqual(self.rows[22]['_workout_display'],'Z4 unverified display')
+        # Cache isolation: another account must resolve its own linked names.
+        self.tool.resolve_workouts=lambda rows:self.ns['_resolve_activity_workouts'](rows,'B')
+        self.tool.execute('search_activities',args|{'workout_contains':'z4'})
+        self.assertEqual(opens,['A','B']); self.assertEqual(len(calls),80)
+
+    def test_workout_lookup_failures_are_not_negative_matches(self):
+        class GarminError(Exception):
+            def __init__(self,status): self.response=types.SimpleNamespace(status_code=status)
+        self.rows=[row(i,workoutName='z4 unverified') for i in range(1,7)]
+        calls=[]
+        def get_workouts(i):
+            calls.append(i)
+            if i==1: return [{'workoutName':'Z4'}]
+            if i==2: return []
+            if i==3: return [{'workoutName':None}]
+            if i==4: raise GarminError(404)
+            if i==5: raise GarminError(429)
+            self.fail('Do not continue after rate limiting')
+        self.ns['_open_activity_client']=lambda _:nullcontext(types.SimpleNamespace(get_activity_workouts=get_workouts))
+        self.tool.resolve_workouts=lambda rows:self.ns['_resolve_activity_workouts'](rows,'A')
+        result=self.tool.execute('search_activities',ARGS|{'workout_contains':'z4'})
+        self.assertEqual(result['matching_count'],1); self.assertTrue(result['partial'])
+        self.assertEqual(result['workout_lookup']['unresolved'],4)
+        self.assertEqual(result['workout_lookup']['without_linked_workout'],1)
+        self.assertFalse(result['workout_lookup']['complete']); self.assertEqual(calls,[1,2,3,4,5])
+        self.assertEqual(len(self.ns['_workout_cache']),2)
+        # Retry unresolved entries only; authentication failure preserves cached matches.
+        def auth_fail(_): raise RuntimeError('private credential')
+        self.ns['_open_activity_client']=auth_fail
+        result=self.tool.execute('search_activities',ARGS|{'workout_contains':'z4'})
+        self.assertEqual(result['matching_count'],1); self.assertTrue(result['partial'])
+        self.assertNotIn('private credential',str(result))
+        self.assertEqual(result['workout_lookup']['unresolved'],4)
+
+    def test_activity_contains_uses_titles_without_workout_lookups(self):
+        self.rows=[row(1,activityName='Strength: Lower Body',workoutName=None),
+                   row(2,activityName='LOWER BODY session',workoutName=''),
+                   row(3,activityName='Upper Body',workoutName='Lower Body'),
+                   row(4,activityName='x'*130+' Lower Body',workoutName=None)]
+        def unexpected_lookup(_):
+            self.fail('An activity-title filter must not resolve linked workouts')
+        self.tool.resolve_workouts=unexpected_lookup
+        for tool in ('search_activities','summarize_activity_history'):
+            result=self.tool.execute(tool,ARGS|{'activity_contains':' lower BODY '})
+            self.assertEqual(result['status'],'ok')
+            self.assertEqual(result['matching_count'],3)
+            self.assertNotIn('workout_lookup',result)
+            self.assertEqual(result['activity_contains'],'lower BODY')
+        self.assertEqual(self.tool.execute('search_activities',ARGS|{'name':'lower body'})['matching_count'],3)
+        self.assertEqual(self.tool.execute('search_activities',ARGS|{'name':'upper','activity_contains':'lower'})['status'],'invalid_arguments')
+        self.assertEqual(self.tool.execute('search_activities',ARGS|{'activity_contains':False})['status'],'invalid_arguments')
+        for schema in self.tool.schemas():
+            self.assertIn('activity_contains',schema['function']['parameters']['properties'])
+
+    def test_workout_filter_schema_and_validation(self):
+        for schema in self.tool.schemas():
+            props=schema['function']['parameters']['properties']
+            desc=props['workout_contains']['description']
+            for text in ('case-insensitive','substring','FULL','not the activity title','z4','lower body'):
+                self.assertIn(text,desc)
+            self.assertIn('workout_contains',schema['function']['description'])
+        for invalid in ({'workout_contains':' '},{'workout_contains':False},
+                        {'workout_contains':'z4','workout':'lower body'}):
+            self.assertEqual(self.tool.execute('search_activities',ARGS|invalid)['status'],'invalid_arguments')
+        self.assertEqual(self.calls,[])
+        # No resolver means unknown, even when a summary happens to match.
+        result=self.tool.execute('search_activities',ARGS|{'workout_contains':'threshold'})
+        self.assertEqual(result['matching_count'],0); self.assertTrue(result['partial'])
+        self.assertEqual(result['workout_lookup']['unresolved'],12)
 
     def test_validation_and_errors(self):
         for invalid in ({'end_date':'2025-12-15'},{'start_date':'2020-01-01'},{'limit':0},{'sort_by':'invalid'},{'min_distance_km':True},{'url':'secret'},{'min_distance_km':5,'max_distance_km':2}):

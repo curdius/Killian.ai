@@ -333,16 +333,19 @@ def _workout_names(workouts: Any) -> str:
         name = workout.get("workoutName")
         name = name.strip() if isinstance(name, str) else ""
 
-        if name:
-            names.append(name)
+        if not name:
+            # A linked workout with an absent name is not proof of no workout.
+            raise ValueError("Linked workout name missing")
+        names.append(name)
 
     return " / ".join(dict.fromkeys(names)) or "—"
 
 # Activity enrichment: fill workout names only when needed and reuse successful lookups.
 def _add_activity_workouts(
-    client: GarminPersonalApiClient, api_key: str, activities: list[dict[str, Any]]
+    client: GarminPersonalApiClient, api_key: str, activities: list[dict[str, Any]],
+    *, full_names: bool = False,
 ) -> None:
-    """Enrich the current page, using the existing authenticated client."""
+    """Resolve linked names; full_names bypasses possibly truncated summaries."""
     fingerprint = sha256(api_key.encode("utf-8")).hexdigest()
     stop_lookups = False
 
@@ -352,12 +355,12 @@ def _add_activity_workouts(
 
         # Keep successful enrichment in the search snapshot even if the
         # smaller shared workout cache has been evicted.
-        if activity.get("_workout_display") not in (None, "Unavailable"):
+        if not full_names and activity.get("_workout_display") not in (None, "Unavailable"):
             continue
 
         # Use the summary name directly if Garmin provides one.
         name = activity.get("workoutName")
-        if isinstance(name, str) and name.strip():
+        if not full_names and isinstance(name, str) and name.strip():
             activity["_workout_display"] = name.strip()
             continue
 
@@ -387,7 +390,10 @@ def _add_activity_workouts(
             activity["_workout_display"] = "Unavailable"
             # A missing resource is specific to one activity. For other failures,
             # stop this page's extra calls (e.g. rate limits or network problems).
-            if getattr(exc, "status_code", None) != 404:
+            status = getattr(exc, "status_code", None)
+            if status is None:
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status != 404 and not isinstance(exc, ValueError):
                 stop_lookups = True
             continue
 
@@ -397,6 +403,36 @@ def _add_activity_workouts(
             _workout_cache.clear()
         _workout_cache[cache_key] = name
         activity["_workout_display"] = name
+
+
+# Agent workout-name filters must use the endpoint cache, not summary names.
+# Resolve every candidate, including rows beyond the visible/detail limit. The
+# existing helper stops new calls after service-wide failure (e.g. rate limit).
+def _resolve_activity_workouts(items: list[dict[str, Any]], api_key: str) -> None:
+    fingerprint = sha256(api_key.encode("utf-8")).hexdigest()
+    with _search_lock:
+        pending = []
+        for item in items:
+            item["_workout_display"] = "Unavailable"
+            try:
+                activity_id = int(item["activityId"])
+                if activity_id <= 0:
+                    continue
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+            cached = _workout_cache.get((fingerprint, activity_id))
+            if cached is not None:
+                item["_workout_display"] = cached
+            else:
+                pending.append(item)
+        if not pending:
+            return
+        try:
+            with _open_activity_client(api_key) as client:
+                _add_activity_workouts(client, api_key, pending, full_names=True)
+        except Exception as exc:
+            # Authentication/transport failures leave unresolved rows explicit.
+            app.logger.warning("Garmin full workout lookup failed: %s", type(exc).__name__)
 
 
 # API pagination: collect matching activities before global sorting and filtering.
@@ -515,7 +551,7 @@ def _open_activity_client(api_key: str) -> GarminPersonalApiClient:
 def _cached_activity_summaries(*, api_key, start_date, end_date, activity_type, sort_by="date", direction="desc", refresh=False):
     """Shared raw Garmin cache for grid, training windows and agent searches.
     Cache identity is the account fingerprint and exact API filter/date range.
-    Only the grid enriches missing workout names via additional API requests.
+    The grid enriches visible rows; agent workout-name filters explicitly resolve full linked names.
     """
     cache_key = (sha256(api_key.encode("utf-8")).hexdigest(),
                  start_date, end_date, activity_type)
@@ -1345,7 +1381,7 @@ def killian_analysis(day: str) -> Response:
     refreshed_activity_ranges = set()
     def read_activity_range(first: date, last: date, activity_type: str = "") -> list[dict]:
         # Same account-scoped raw cache as the grid. Copy rows so the tool
-        # cannot modify cached data, and never request each activity's workout.
+        # cannot modify cached data. Explicit workout filters resolve names separately.
         key = (first, last, activity_type)
         with _search_lock:
             items = _cached_activity_summaries(api_key=API_KEY, start_date=first.isoformat(),
@@ -1431,6 +1467,7 @@ def killian_analysis(day: str) -> Response:
             profile = get_athlete_snapshot()
             activity_tools = ActivityTools(read_activity_range, _in_range, _sort_activities,
                 enrich_feedback=lambda rows: _enrich_activity_feedback(rows, API_KEY, refresh=refresh),
+                resolve_workouts=lambda rows: _resolve_activity_workouts(rows, API_KEY),
                 as_of=selected, max_hr=running_max_hr(profile), correction_factor=VO2_CORRECTION_FACTOR)
             # Only personal-context requests reach this reader. Credentials remain
             # in the host closure; tools receive validated, dated metrics only.
